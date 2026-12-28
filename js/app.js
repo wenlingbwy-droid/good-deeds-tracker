@@ -1,0 +1,1191 @@
+/**
+ * 善行日誌 — 主介面互動邏輯（支援網站介面與手機介面）
+ */
+(() => {
+  const Store = window.GoodDeedsStore;
+
+  const ui = {
+    activeTab: 'checkin', // 每次開啟網站初始頁面必為「每日打卡」
+    selectedDate: Store.getLocalDateStr(),
+    selectedCategory: '全部',
+    statsMode: 'month', // 'month' | 'year'
+    statsYear: new Date().getFullYear(),
+    statsMonth: new Date().getMonth() + 1
+  };
+
+  // ==================== DOM 參照 ====================
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  const els = {
+    body: document.body,
+    // Sidebar / Mobile header
+    mobileHeaderSub: $('#mobileHeaderSub'),
+    sidebarTodayRatio: $('#sidebarTodayRatio'),
+    sidebarTodayBar: $('#sidebarTodayBar'),
+    sidebarStreak: $('#sidebarStreak'),
+    sidebarMonthDays: $('#sidebarMonthDays'),
+    desktopSyncPill: $('#desktopSyncPill'),
+    mobileSyncPill: $('#mobileSyncPill'),
+    desktopLayoutBtn: $('#desktopLayoutBtn'),
+    desktopLayoutLabel: $('#desktopLayoutLabel'),
+    desktopThemeBtn: $('#desktopThemeBtn'),
+    desktopThemeLabel: $('#desktopThemeLabel'),
+    mobileThemeBtn: $('#mobileThemeBtn'),
+
+    // Check-in view
+    prevDayBtn: $('#prevDayBtn'),
+    nextDayBtn: $('#nextDayBtn'),
+    checkinDateDisplay: $('#checkinDateDisplay'),
+    checkinWeekday: $('#checkinWeekday'),
+    checkinDatePicker: $('#checkinDatePicker'),
+    jumpTodayBtn: $('#jumpTodayBtn'),
+    checkinDoneCount: $('#checkinDoneCount'),
+    checkinTotalCount: $('#checkinTotalCount'),
+    checkinStreakChip: $('#checkinStreakChip'),
+    checkinProgressBar: $('#checkinProgressBar'),
+    checkinCategoryBar: $('#checkinCategoryBar'),
+    deedsCheckinContainer: $('#deedsCheckinContainer'),
+    dailyJournalInput: $('#dailyJournalInput'),
+    journalSaveStatus: $('#journalSaveStatus'),
+    journalCharCount: $('#journalCharCount'),
+    manualSaveDayBtn: $('#manualSaveDayBtn'),
+
+    // Stats view
+    statsYearSelect: $('#statsYearSelect'),
+    statsMonthSelect: $('#statsMonthSelect'),
+    statsPrevPeriodBtn: $('#statsPrevPeriodBtn'),
+    statsNextPeriodBtn: $('#statsNextPeriodBtn'),
+    exportCsvBtn: $('#exportCsvBtn'),
+    generateSheetBtn: $('#generateSheetBtn'),
+    generateSheetBtnLabel: $('#generateSheetBtnLabel'),
+    sheetResultBanner: $('#sheetResultBanner'),
+    sheetResultText: $('#sheetResultText'),
+    sheetResultLink: $('#sheetResultLink'),
+    statsKpiGrid: $('#statsKpiGrid'),
+    statsChartTitle: $('#statsChartTitle'),
+    statsChartHint: $('#statsChartHint'),
+    statsBarsContainer: $('#statsBarsContainer'),
+    statsTableTitle: $('#statsTableTitle'),
+    statsTableDesc: $('#statsTableDesc'),
+    statsPreviewTable: $('#statsPreviewTable'),
+    monthlyJournalReviewCard: $('#monthlyJournalReviewCard'),
+    monthlyJournalCount: $('#monthlyJournalCount'),
+    monthlyJournalList: $('#monthlyJournalList'),
+
+    // Settings view
+    openAddDeedBtn: $('#openAddDeedBtn'),
+    settingsDeedsList: $('#settingsDeedsList'),
+    gasIdInput: $('#gasIdInput'),
+    gasUrlPreview: $('#gasUrlPreview'),
+    saveGasBtn: $('#saveGasBtn'),
+    pullCloudBtn: $('#pullCloudBtn'),
+    pushAllCloudBtn: $('#pushAllCloudBtn'),
+    cloudStatusBox: $('#cloudStatusBox'),
+    cloudStatusText: $('#cloudStatusText'),
+    exportJsonBtn: $('#exportJsonBtn'),
+    importJsonInput: $('#importJsonInput'),
+    resetDefaultDeedsBtn: $('#resetDefaultDeedsBtn'),
+
+    // Modal
+    deedModalBackdrop: $('#deedModalBackdrop'),
+    deedModalTitle: $('#deedModalTitle'),
+    closeDeedModalBtn: $('#closeDeedModalBtn'),
+    cancelDeedModalBtn: $('#cancelDeedModalBtn'),
+    deedForm: $('#deedForm'),
+    deedEditId: $('#deedEditId'),
+    deedNameInput: $('#deedNameInput'),
+    deedCategoryInput: $('#deedCategoryInput'),
+    deedCountOptions: $('#deedCountOptions'),
+    deedUnitInput: $('#deedUnitInput'),
+    deedQuickStepsInput: $('#deedQuickStepsInput'),
+    deedTextOptions: $('#deedTextOptions'),
+    deedPlaceholderInput: $('#deedPlaceholderInput'),
+
+    toastContainer: $('#toastContainer')
+  };
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast(message, type = 'default', duration = 2600) {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    els.toastContainer.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 0.25s ease';
+      setTimeout(() => el.remove(), 260);
+    }, duration);
+  }
+
+  // ==================== 主題與網站／手機介面模式 ====================
+  function applyThemeAndLayout() {
+    const s = Store.getSettings();
+    const theme = s.theme === 'dark' ? 'dark' : 'light';
+    const layout = ['auto', 'desktop', 'mobile'].includes(s.layout) ? s.layout : 'auto';
+
+    els.body.setAttribute('data-theme', theme);
+    els.body.setAttribute('data-layout', layout);
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#161512' : '#F6F2E9');
+
+    els.desktopThemeLabel.textContent = theme === 'dark' ? '☀️ 日間' : '🌙 夜間';
+    els.mobileThemeBtn.textContent = theme === 'dark' ? '☀️' : '🌙';
+
+    const layoutLabels = { auto: '介面：自動', desktop: '介面：網站版', mobile: '介面：手機版' };
+    els.desktopLayoutLabel.textContent = layoutLabels[layout];
+
+    $$('#layoutModeControl .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.layoutOpt === layout);
+    });
+    $$('#themeModeControl .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.themeOpt === theme);
+    });
+  }
+
+  // ==================== 同步狀態指示 ====================
+  function renderSyncStatus({ status, text }) {
+    [els.desktopSyncPill, els.mobileSyncPill].forEach((pill) => {
+      if (!pill) return;
+      const dot = pill.querySelector('.sync-dot');
+      const label = pill.querySelector('.sync-text');
+      if (dot) dot.className = `sync-dot ${status}`;
+      if (label) label.textContent = pill === els.mobileSyncPill && text === '離線本機' ? '本機' : text;
+    });
+    if (els.cloudStatusBox) {
+      const dot = els.cloudStatusBox.querySelector('.sync-dot');
+      if (dot) dot.className = `sync-dot ${status}`;
+      els.cloudStatusText.textContent = Store.getGasUrl()
+        ? `狀態：${text}`
+        : '尚未連結 Google Sheet（目前儲存於此瀏覽器本機）';
+    }
+  }
+
+  // ==================== 頁籤切換 ====================
+  function switchTab(tabName) {
+    ui.activeTab = tabName;
+    $$('.view-section').forEach((sec) => {
+      sec.classList.toggle('active', sec.id === `view-${tabName}`);
+    });
+    $$('[data-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    });
+
+    const subMap = { checkin: '每日打卡', stats: '月／年統計報表', settings: '善行與雲端設定' };
+    if (els.mobileHeaderSub) els.mobileHeaderSub.textContent = subMap[tabName] || '';
+
+    if (tabName === 'checkin') {
+      renderCheckinView();
+    } else if (tabName === 'stats') {
+      renderStatsView();
+    } else if (tabName === 'settings') {
+      renderSettingsView();
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  // ==================== 側邊欄摘要更新 ====================
+  function updateSidebarSummary() {
+    const todayStr = Store.getLocalDateStr();
+    const activeDeeds = Store.getDeeds({ onlyActive: true });
+    const todayDone = Store.getDayDoneCount(todayStr, activeDeeds);
+    const total = activeDeeds.length;
+    const pct = total > 0 ? Math.round((todayDone / total) * 100) : 0;
+    const streak = Store.getCurrentStreak(todayStr);
+
+    const now = new Date();
+    const ms = Store.computeMonthlyStats(now.getFullYear(), now.getMonth() + 1);
+
+    els.sidebarTodayRatio.textContent = `${todayDone} / ${total}`;
+    els.sidebarTodayBar.style.width = `${pct}%`;
+    els.sidebarStreak.textContent = String(streak);
+    els.sidebarMonthDays.textContent = `本月 ${ms.checkedInDays} 天`;
+  }
+
+  // ==================== VIEW 1: 每日打卡 ====================
+  function updateCheckinProgressOnly() {
+    const activeDeeds = Store.getDeeds({ onlyActive: true });
+    const done = Store.getDayDoneCount(ui.selectedDate, activeDeeds);
+    const total = activeDeeds.length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    const streak = Store.getCurrentStreak();
+
+    els.checkinDoneCount.textContent = String(done);
+    els.checkinTotalCount.textContent = String(total);
+    els.checkinProgressBar.style.width = `${pct}%`;
+    els.checkinStreakChip.textContent = `🔥 連續 ${streak} 天`;
+    updateSidebarSummary();
+  }
+
+  function renderCheckinView() {
+    const dt = Store.parseDateStr(ui.selectedDate);
+    const todayStr = Store.getLocalDateStr();
+    const dow = dt.getDay();
+    const isWeekend = dow === 0 || dow === 6;
+
+    els.checkinDateDisplay.textContent = `${dt.getFullYear()}年${dt.getMonth() + 1}月${dt.getDate()}日`;
+    els.checkinWeekday.textContent = Store.WEEKDAYS_ZH[dow];
+    els.checkinWeekday.classList.toggle('weekend', isWeekend);
+    els.checkinDatePicker.value = ui.selectedDate;
+    els.jumpTodayBtn.classList.toggle('hidden', ui.selectedDate === todayStr);
+
+    const activeDeeds = Store.getDeeds({ onlyActive: true });
+    const rec = Store.getDayRecord(ui.selectedDate);
+
+    // 收集分類
+    const categories = ['全部'];
+    activeDeeds.forEach((d) => {
+      const cat = d.category || '其他善行';
+      if (!categories.includes(cat)) categories.push(cat);
+    });
+    if (!categories.includes(ui.selectedCategory)) {
+      ui.selectedCategory = '全部';
+    }
+
+    els.checkinCategoryBar.innerHTML = categories
+      .map((cat) => `<button type="button" class="cat-pill ${cat === ui.selectedCategory ? 'active' : ''}" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`)
+      .join('');
+
+    // 分組顯示善行
+    const filteredDeeds = ui.selectedCategory === '全部'
+      ? activeDeeds
+      : activeDeeds.filter((d) => (d.category || '其他善行') === ui.selectedCategory);
+
+    if (filteredDeeds.length === 0) {
+      els.deedsCheckinContainer.innerHTML = '<div class="panel-card empty-state">目前沒有啟用的固定善行，請至「善行與設定」新增項目。</div>';
+    } else {
+      const groups = new Map();
+      filteredDeeds.forEach((d) => {
+        const cat = d.category || '其他善行';
+        if (!groups.has(cat)) groups.set(cat, []);
+        groups.get(cat).push(d);
+      });
+
+      let html = '';
+      groups.forEach((deedsInGroup, groupName) => {
+        const groupDone = deedsInGroup.filter((d) => Store.isEntryDone(d, rec.entries[d.id])).length;
+        html += `
+          <div class="deeds-group">
+            <div class="deeds-group-header">
+              <span class="deeds-group-title">${escapeHtml(groupName)}</span>
+              <span class="deeds-group-count">${groupDone} / ${deedsInGroup.length}</span>
+            </div>
+            <div class="deeds-grid">
+              ${deedsInGroup.map((d) => renderDeedCardHtml(d, rec.entries[d.id])).join('')}
+            </div>
+          </div>
+        `;
+      });
+      els.deedsCheckinContainer.innerHTML = html;
+    }
+
+    // 底部多行隨喜筆記
+    els.dailyJournalInput.value = rec.journal || '';
+    els.journalCharCount.textContent = `${(rec.journal || '').length} 字`;
+    els.journalSaveStatus.textContent = rec.updatedAt ? '已儲存' : '自動儲存';
+
+    updateCheckinProgressOnly();
+  }
+
+  function renderDeedCardHtml(deed, rawVal) {
+    const done = Store.isEntryDone(deed, rawVal);
+
+    if (deed.mode === 'boolean') {
+      return `
+        <div class="deed-card mode-boolean ${done ? 'done' : ''}" data-deed-id="${escapeHtml(deed.id)}" data-mode="boolean" role="button" tabindex="0" aria-pressed="${done}">
+          <div class="deed-card-left">
+            <span class="check-circle" aria-hidden="true">${done ? '✓' : ''}</span>
+            <span class="deed-name">${escapeHtml(deed.name)}</span>
+          </div>
+          <span class="deed-status-badge">${done ? '已做 ✓' : '未做'}</span>
+        </div>
+      `;
+    }
+
+    if (deed.mode === 'count') {
+      const count = done ? Number(rawVal) : 0;
+      const steps = Array.isArray(deed.quickSteps) && deed.quickSteps.length > 0 ? deed.quickSteps : [1, 10, 50];
+      return `
+        <div class="deed-card mode-count ${done ? 'done' : ''}" data-deed-id="${escapeHtml(deed.id)}" data-mode="count">
+          <div class="deed-card-top">
+            <span class="deed-name">${escapeHtml(deed.name)}</span>
+            <span class="deed-status-badge">${done ? `${count}${escapeHtml(deed.unit || '次')}` : '0'}</span>
+          </div>
+          <div class="count-controls">
+            <button type="button" class="stepper-btn minus" data-step-delta="-1" aria-label="減少 1">−</button>
+            <input type="number" min="0" inputmode="numeric" class="count-input" value="${count || ''}" placeholder="0" aria-label="${escapeHtml(deed.name)}次數">
+            <button type="button" class="stepper-btn plus" data-step-delta="1" aria-label="增加 1">＋</button>
+            ${deed.unit ? `<span class="count-unit">${escapeHtml(deed.unit)}</span>` : ''}
+          </div>
+          <div class="quick-steps-row">
+            ${steps.map((s) => `<button type="button" class="quick-step-chip" data-step-delta="${s}">+${s}</button>`).join('')}
+            ${count > 0 ? '<button type="button" class="quick-step-chip" data-step-clear="1">歸零</button>' : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    // mode === 'text'
+    const textVal = rawVal !== undefined && rawVal !== null ? String(rawVal) : '';
+    const recent = !done ? Store.getRecentTextValue(deed.id, ui.selectedDate) : null;
+    return `
+      <div class="deed-card mode-text ${done ? 'done' : ''}" data-deed-id="${escapeHtml(deed.id)}" data-mode="text">
+        <div class="deed-card-top">
+          <span class="deed-name">${escapeHtml(deed.name)}</span>
+          <span class="deed-status-badge">${done ? '有做 ✓' : '未填寫'}</span>
+        </div>
+        <input
+          type="text"
+          class="text-deed-input"
+          value="${escapeHtml(textVal)}"
+          placeholder="${escapeHtml(deed.placeholder || '輸入內容即計為有做')}"
+          aria-label="${escapeHtml(deed.name)}紀錄文字"
+        >
+        ${recent ? `
+          <div class="text-yesterday-hint">
+            <span>前次紀錄：${escapeHtml(recent.value)}</span>
+            <button type="button" class="hint-fill-btn" data-fill-text="${escapeHtml(recent.value)}">帶入參考</button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  // ==================== VIEW 2: 統計頁面 (月 / 年) ====================
+  function populatePeriodSelects() {
+    const currentYear = new Date().getFullYear();
+    const startYear = Math.min(2021, currentYear - 2);
+    const endYear = currentYear + 2;
+
+    els.statsYearSelect.innerHTML = '';
+    for (let y = endYear; y >= startYear; y -= 1) {
+      const opt = document.createElement('option');
+      opt.value = String(y);
+      opt.textContent = `${y} 年`;
+      if (y === ui.statsYear) opt.selected = true;
+      els.statsYearSelect.appendChild(opt);
+    }
+
+    els.statsMonthSelect.innerHTML = '';
+    for (let m = 1; m <= 12; m += 1) {
+      const opt = document.createElement('option');
+      opt.value = String(m);
+      opt.textContent = `${m} 月`;
+      if (m === ui.statsMonth) opt.selected = true;
+      els.statsMonthSelect.appendChild(opt);
+    }
+  }
+
+  function renderStatsView() {
+    populatePeriodSelects();
+    els.statsMonthSelect.classList.toggle('hidden', ui.statsMode === 'year');
+
+    $$('[data-stats-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.statsMode === ui.statsMode);
+    });
+
+    if (ui.statsMode === 'month') {
+      els.generateSheetBtnLabel.textContent = `產生 ${ui.statsYear}年${ui.statsMonth}月 Google Sheet 表格`;
+      renderMonthlyStats();
+    } else {
+      els.generateSheetBtnLabel.textContent = `產生 ${ui.statsYear}年度 Google Sheet 表格`;
+      renderAnnualStats();
+    }
+  }
+
+  function renderMonthlyStats() {
+    const stats = Store.computeMonthlyStats(ui.statsYear, ui.statsMonth);
+    els.monthlyJournalReviewCard.classList.remove('hidden');
+
+    // KPI Cards
+    els.statsKpiGrid.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">本月打卡天數</div>
+        <div class="kpi-value">${stats.checkedInDays} <small style="font-size:14px;font-weight:500">/ ${stats.daysInMonth} 天</small></div>
+        <div class="kpi-sub">出席率 ${Math.round((stats.checkedInDays / stats.daysInMonth) * 100)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">累計善行完成項次</div>
+        <div class="kpi-value">${stats.totalChecks}</div>
+        <div class="kpi-sub">文字項有資料即計 1 項</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">打卡日均完成</div>
+        <div class="kpi-value">${stats.avgPerActiveDay}</div>
+        <div class="kpi-sub">平均每日完成善行數</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">最常完成善行</div>
+        <div class="kpi-value" style="font-size:19px">${stats.topDeed ? escapeHtml(stats.topDeed.deed.name) : '—'}</div>
+        <div class="kpi-sub">${stats.topDeed ? `本月完成 ${stats.topDeed.doneDays} 天` : '尚未有打卡紀錄'}</div>
+      </div>
+    `;
+
+    // Horizontal Bars
+    els.statsChartTitle.textContent = `${stats.year}年${stats.month}月 各項善行統計`;
+    els.statsChartHint.textContent = '有做/沒做與文字項統計天數；次數項同時呈現總次數與打卡天數';
+
+    if (stats.deedStats.length === 0) {
+      els.statsBarsContainer.innerHTML = '<div class="empty-state">尚無固定善行項目</div>';
+    } else {
+      els.statsBarsContainer.innerHTML = stats.deedStats
+        .map((ds) => {
+          const pct = Math.round((ds.doneDays / stats.daysInMonth) * 100);
+          let valLabel = `${ds.doneDays} 天 (${pct}%)`;
+          if (ds.deed.mode === 'count') {
+            valLabel = `${ds.totalValue.toLocaleString()}${escapeHtml(ds.deed.unit || '次')}（${ds.doneDays} 天）`;
+          } else if (ds.deed.mode === 'text') {
+            valLabel = `${ds.doneDays} 天有紀錄`;
+          }
+          return `
+            <div class="stat-bar-item">
+              <div class="stat-bar-head">
+                <span class="stat-bar-name">
+                  ${escapeHtml(ds.deed.name)}
+                  <span class="mode-tag ${ds.deed.mode}">${ds.deed.mode === 'boolean' ? '勾選' : ds.deed.mode === 'count' ? '次數' : '文字'}</span>
+                </span>
+                <span class="stat-bar-val">${valLabel}</span>
+              </div>
+              <div class="stat-bar-track">
+                <div class="stat-bar-fill mode-${ds.deed.mode}" style="width: ${pct}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // Monthly Sheet Preview Table (mirrors reference Google Sheet '7')
+    els.statsTableTitle.textContent = `${stats.year}年${stats.month}月 報表預覽（對應 Google Sheet 格式）`;
+    els.statsTableDesc.textContent = '第1列為分類群組、第2列為善行項目、第3列為各項總和；週末以柔橘底標示，最右欄附心情筆記。';
+
+    // Build contiguous category spans for Row 1
+    const catSpans = [];
+    stats.deeds.forEach((d) => {
+      const cat = d.category || '';
+      const last = catSpans[catSpans.length - 1];
+      if (last && last.cat === cat && cat !== '') {
+        last.span += 1;
+      } else {
+        catSpans.push({ cat, span: 1 });
+      }
+    });
+
+    const row1 = `
+      <tr>
+        <th class="hdr-blue col-sticky-1">月份</th>
+        <th class="hdr-blue"></th>
+        <th class="hdr-blue"></th>
+        ${catSpans.map((c) => `<th class="hdr-blue" colspan="${c.span}">${escapeHtml(c.cat)}</th>`).join('')}
+        <th class="hdr-blue">筆記</th>
+      </tr>
+    `;
+
+    const row2 = `
+      <tr>
+        <th class="hdr-month-badge col-sticky-1">${stats.month}</th>
+        <th class="hdr-blue">星期</th>
+        <th class="hdr-blue">當日</th>
+        ${stats.deeds.map((d) => `<th class="hdr-blue">${escapeHtml(d.name)}</th>`).join('')}
+        <th class="hdr-blue">心情／善行筆記</th>
+      </tr>
+    `;
+
+    const row3 = `
+      <tr class="row-total">
+        <td class="col-sticky-1" style="background:var(--blue-soft)"></td>
+        <td></td>
+        <td>總和</td>
+        ${stats.deedStats.map((ds) => `<td>${ds.totalValue}</td>`).join('')}
+        <td>${stats.journals.length} 篇</td>
+      </tr>
+    `;
+
+    const dayRows = stats.days
+      .map((d) => `
+        <tr class="${d.isWeekend ? 'row-weekend' : ''}">
+          <td class="col-sticky-1">${escapeHtml(d.shortDate)}</td>
+          <td>${escapeHtml(d.weekday)}</td>
+          <td class="${d.isWeekend ? '' : 'col-daily-total'}">${d.doneCount}</td>
+          ${stats.deeds.map((deed) => `<td>${escapeHtml(d.values[deed.id] ?? '')}</td>`).join('')}
+          <td class="col-journal">${escapeHtml(d.journal)}</td>
+        </tr>
+      `)
+      .join('');
+
+    els.statsPreviewTable.innerHTML = `<thead>${row1}${row2}</thead><tbody>${row3}${dayRows}</tbody>`;
+
+    // Monthly Journals List
+    els.monthlyJournalCount.textContent = `${stats.journals.length} 篇`;
+    if (stats.journals.length === 0) {
+      els.monthlyJournalList.innerHTML = '<div class="empty-state">本月尚未填寫心情或善行筆記。</div>';
+    } else {
+      els.monthlyJournalList.innerHTML = stats.journals
+        .map((j) => `
+          <div class="journal-review-item">
+            <div class="journal-review-date">${escapeHtml(j.label)}</div>
+            <p class="journal-review-text">${escapeHtml(j.text)}</p>
+          </div>
+        `)
+        .join('');
+    }
+  }
+
+  function renderAnnualStats() {
+    const stats = Store.computeAnnualStats(ui.statsYear);
+    els.monthlyJournalReviewCard.classList.add('hidden');
+
+    els.statsKpiGrid.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">${stats.year}年總打卡天數</div>
+        <div class="kpi-value">${stats.totalCheckedDays} <small style="font-size:14px;font-weight:500">天</small></div>
+        <div class="kpi-sub">全年持續累積善行</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">全年善行總項次</div>
+        <div class="kpi-value">${stats.totalChecks.toLocaleString()}</div>
+        <div class="kpi-sub">1～12 月累計完成項目數</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">最精進月份</div>
+        <div class="kpi-value" style="font-size:20px">${stats.bestMonth ? escapeHtml(stats.bestMonth.label) : '—'}</div>
+        <div class="kpi-sub">${stats.bestMonth ? `完成 ${stats.bestMonth.totalChecks} 項次` : '尚未有年度紀錄'}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">年度最常完成</div>
+        <div class="kpi-value" style="font-size:19px">${stats.topDeed ? escapeHtml(stats.topDeed.deed.name) : '—'}</div>
+        <div class="kpi-sub">${stats.topDeed ? `全年完成 ${stats.topDeed.doneDays} 天` : '尚未有年度紀錄'}</div>
+      </div>
+    `;
+
+    // Annual Monthly Trend Bars (1月~12月)
+    els.statsChartTitle.textContent = `${stats.year}年 各月善行總項次趨勢`;
+    els.statsChartHint.textContent = '顯示各月累積打卡項次與出席天數';
+    const maxMonthChecks = Math.max(1, ...stats.months.map((m) => m.totalChecks));
+
+    els.statsBarsContainer.innerHTML = stats.months
+      .map((m) => {
+        const pct = Math.round((m.totalChecks / maxMonthChecks) * 100);
+        return `
+          <div class="stat-bar-item">
+            <div class="stat-bar-head">
+              <span class="stat-bar-name">${escapeHtml(m.label)}</span>
+              <span class="stat-bar-val">${m.totalChecks} 項次（${m.checkedInDays} 天）</span>
+            </div>
+            <div class="stat-bar-track">
+              <div class="stat-bar-fill" style="width: ${pct}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Annual Summary Table (mirrors reference Google Sheet '年度總和')
+    els.statsTableTitle.textContent = `${stats.year}年度總和 報表預覽（對應 Google Sheet 格式）`;
+    els.statsTableDesc.textContent = '第1列為各項善行名稱、第2列黃底為年度加總（公式 SUM）、下方為一月至十二月各月統計。';
+
+    const hdr = `
+      <tr>
+        <th class="hdr-blue col-sticky-1">${stats.year}年度</th>
+        ${stats.deeds.map((d) => `<th class="hdr-blue">${escapeHtml(d.name)}</th>`).join('')}
+        <th class="hdr-blue">當月打卡天數</th>
+      </tr>
+    `;
+
+    const sumRow = `
+      <tr class="row-annual-total">
+        <td class="col-sticky-1" style="background:var(--blue-soft)">年度總和</td>
+        ${stats.annualTotals.map((t) => `<td>${t.totalValue}</td>`).join('')}
+        <td>${stats.totalCheckedDays}</td>
+      </tr>
+    `;
+
+    const monthRows = stats.months
+      .map((m) => `
+        <tr>
+          <td class="col-sticky-1" style="background:var(--blue-soft);font-weight:600">${escapeHtml(m.label)}</td>
+          ${stats.deeds.map((deed) => `<td>${m.values[deed.id] ? m.values[deed.id] : ''}</td>`).join('')}
+          <td>${m.checkedInDays || ''}</td>
+        </tr>
+      `)
+      .join('');
+
+    els.statsPreviewTable.innerHTML = `<thead>${hdr}</thead><tbody>${sumRow}${monthRows}</tbody>`;
+  }
+
+  // ==================== VIEW 3: 設定頁面 ====================
+  function renderSettingsView() {
+    const deeds = Store.getDeeds({ onlyActive: false });
+    const modeName = { boolean: '有做／沒做', count: '做了幾次', text: '文字（有資料即有做）' };
+
+    if (deeds.length === 0) {
+      els.settingsDeedsList.innerHTML = '<div class="empty-state">尚未設定任何固定善行，請點右上角「＋ 新增善行」。</div>';
+    } else {
+      els.settingsDeedsList.innerHTML = deeds
+        .map((d, idx) => `
+          <div class="setting-deed-row ${d.active === false ? 'inactive' : ''}" data-setting-deed-id="${escapeHtml(d.id)}">
+            <div class="setting-deed-info">
+              <div class="setting-deed-title">
+                <span>${escapeHtml(d.name)}</span>
+                ${d.category ? `<span class="setting-deed-cat">${escapeHtml(d.category)}</span>` : ''}
+                <span class="mode-tag ${d.mode}">${modeName[d.mode] || '有做／沒做'}</span>
+                ${d.active === false ? '<span class="setting-deed-cat">已停用</span>' : ''}
+              </div>
+            </div>
+            <div class="setting-deed-actions">
+              <button type="button" class="mini-action-btn" data-act="up" title="上移" ${idx === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" class="mini-action-btn" data-act="down" title="下移" ${idx === deeds.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" class="mini-action-btn" data-act="toggle">${d.active === false ? '啟用' : '停用'}</button>
+              <button type="button" class="mini-action-btn" data-act="edit">編輯</button>
+              <button type="button" class="mini-action-btn danger" data-act="delete">刪除</button>
+            </div>
+          </div>
+        `)
+        .join('');
+    }
+
+    const s = Store.getSettings();
+    els.gasIdInput.value = s.gasId || '';
+    updateGasPreviewText();
+    applyThemeAndLayout();
+  }
+
+  function updateGasPreviewText() {
+    const normalized = Store.normalizeGasUrl(els.gasIdInput.value);
+    els.gasUrlPreview.textContent = normalized
+      ? `將連線至：${normalized}`
+      : '未設定（目前僅儲存於此瀏覽器本機）';
+  }
+
+  // ==================== 新增 / 編輯善行 Modal ====================
+  function updateModalModeVisibility() {
+    const checked = document.querySelector('input[name="deedMode"]:checked');
+    const mode = checked ? checked.value : 'boolean';
+    els.deedCountOptions.classList.toggle('hidden', mode !== 'count');
+    els.deedTextOptions.classList.toggle('hidden', mode !== 'text');
+  }
+
+  function openDeedModal(deedId = null) {
+    els.deedForm.reset();
+    if (deedId) {
+      const deed = Store.getDeedById(deedId);
+      if (!deed) return;
+      els.deedModalTitle.textContent = '編輯固定善行';
+      els.deedEditId.value = deed.id;
+      els.deedNameInput.value = deed.name;
+      els.deedCategoryInput.value = deed.category || '';
+      const radio = document.querySelector(`input[name="deedMode"][value="${deed.mode}"]`);
+      if (radio) radio.checked = true;
+      els.deedUnitInput.value = deed.unit || '';
+      els.deedQuickStepsInput.value = (deed.quickSteps || []).join(',');
+      els.deedPlaceholderInput.value = deed.placeholder || '';
+    } else {
+      els.deedModalTitle.textContent = '新增固定善行';
+      els.deedEditId.value = '';
+      // 新增善行預設為「有做／沒做」(boolean)
+      const defaultRadio = document.querySelector('input[name="deedMode"][value="boolean"]');
+      if (defaultRadio) defaultRadio.checked = true;
+      els.deedQuickStepsInput.value = '1,10,50';
+    }
+    updateModalModeVisibility();
+    els.deedModalBackdrop.classList.remove('hidden');
+    setTimeout(() => els.deedNameInput.focus(), 40);
+  }
+
+  function closeDeedModal() {
+    els.deedModalBackdrop.classList.add('hidden');
+  }
+
+  // ==================== 事件繫結 ====================
+  function bindEvents() {
+    // 頁籤切換（桌面側邊欄 & 手機底部列）
+    $$('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // 主題與介面切換
+    const toggleTheme = () => {
+      const next = Store.getSettings().theme === 'dark' ? 'light' : 'dark';
+      Store.updateSettings({ theme: next });
+      applyThemeAndLayout();
+    };
+    els.desktopThemeBtn.addEventListener('click', toggleTheme);
+    els.mobileThemeBtn.addEventListener('click', toggleTheme);
+
+    els.desktopLayoutBtn.addEventListener('click', () => {
+      const cur = Store.getSettings().layout || 'auto';
+      const order = ['auto', 'desktop', 'mobile'];
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      Store.updateSettings({ layout: next });
+      applyThemeAndLayout();
+      showToast(next === 'mobile' ? '已切換為手機介面預覽' : next === 'desktop' ? '已切換為網站介面' : '已切換為自動偵測介面');
+    });
+
+    $$('#layoutModeControl .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Store.updateSettings({ layout: btn.dataset.layoutOpt });
+        applyThemeAndLayout();
+      });
+    });
+
+    $$('#themeModeControl .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Store.updateSettings({ theme: btn.dataset.themeOpt });
+        applyThemeAndLayout();
+      });
+    });
+
+    // 同步狀態按鈕點擊
+    const handleManualSync = async () => {
+      if (!Store.getGasUrl()) {
+        showToast('請先至「善行與設定」輸入 GAS ID', 'default');
+        switchTab('settings');
+        return;
+      }
+      const res = await Store.flushPendingSync();
+      if (res.ok) showToast('雲端同步完成', 'success');
+      else showToast(`同步失敗：${res.error}`, 'error');
+    };
+    els.desktopSyncPill.addEventListener('click', handleManualSync);
+    els.mobileSyncPill.addEventListener('click', handleManualSync);
+
+    // 打卡頁日期導覽
+    els.prevDayBtn.addEventListener('click', () => {
+      ui.selectedDate = Store.shiftDateStr(ui.selectedDate, -1);
+      renderCheckinView();
+    });
+    els.nextDayBtn.addEventListener('click', () => {
+      ui.selectedDate = Store.shiftDateStr(ui.selectedDate, 1);
+      renderCheckinView();
+    });
+    els.checkinDatePicker.addEventListener('change', (e) => {
+      if (e.target.value) {
+        ui.selectedDate = e.target.value;
+        renderCheckinView();
+      }
+    });
+    els.jumpTodayBtn.addEventListener('click', () => {
+      ui.selectedDate = Store.getLocalDateStr();
+      renderCheckinView();
+    });
+
+    // 分類篩選
+    els.checkinCategoryBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('.cat-pill');
+      if (!btn) return;
+      ui.selectedCategory = btn.dataset.cat;
+      renderCheckinView();
+    });
+
+    // 善行打卡操作（事件委派）
+    els.deedsCheckinContainer.addEventListener('click', (e) => {
+      const card = e.target.closest('.deed-card');
+      if (!card) return;
+      const deedId = card.dataset.deedId;
+      const mode = card.dataset.mode;
+      const deed = Store.getDeedById(deedId);
+      if (!deed) return;
+
+      if (mode === 'boolean') {
+        const rec = Store.getDayRecord(ui.selectedDate);
+        const nextVal = !Store.isEntryDone(deed, rec.entries[deedId]);
+        Store.setEntryValue(ui.selectedDate, deedId, nextVal);
+        if (navigator.vibrate) navigator.vibrate(12);
+        renderCheckinView();
+        return;
+      }
+
+      if (mode === 'count') {
+        const stepBtn = e.target.closest('[data-step-delta]');
+        const clearBtn = e.target.closest('[data-step-clear]');
+        if (stepBtn) {
+          const delta = Number(stepBtn.dataset.stepDelta) || 0;
+          const rec = Store.getDayRecord(ui.selectedDate);
+          const cur = Number(rec.entries[deedId]) || 0;
+          Store.setEntryValue(ui.selectedDate, deedId, Math.max(0, cur + delta));
+          if (navigator.vibrate) navigator.vibrate(10);
+          renderCheckinView();
+        } else if (clearBtn) {
+          Store.setEntryValue(ui.selectedDate, deedId, 0);
+          renderCheckinView();
+        }
+        return;
+      }
+
+      if (mode === 'text') {
+        const fillBtn = e.target.closest('[data-fill-text]');
+        if (fillBtn) {
+          const txt = fillBtn.dataset.fillText || '';
+          Store.setEntryValue(ui.selectedDate, deedId, txt);
+          renderCheckinView();
+        }
+      }
+    });
+
+    // 鍵盤操作 boolean 卡片
+    els.deedsCheckinContainer.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const card = e.target.closest('.deed-card.mode-boolean');
+      if (!card) return;
+      e.preventDefault();
+      card.click();
+    });
+
+    // 即時輸入（次數 & 文字）不重繪整頁，保留游標焦點
+    els.deedsCheckinContainer.addEventListener('input', (e) => {
+      const card = e.target.closest('.deed-card');
+      if (!card) return;
+      const deedId = card.dataset.deedId;
+      const deed = Store.getDeedById(deedId);
+      if (!deed) return;
+
+      if (e.target.classList.contains('count-input')) {
+        const val = Math.max(0, Number(e.target.value) || 0);
+        Store.setEntryValue(ui.selectedDate, deedId, val);
+        const done = val > 0;
+        card.classList.toggle('done', done);
+        const badge = card.querySelector('.deed-status-badge');
+        if (badge) badge.textContent = done ? `${val}${deed.unit || '次'}` : '0';
+        const grp = card.closest('.deeds-group');
+        if (grp) {
+          const cards = grp.querySelectorAll('.deed-card');
+          const doneCards = grp.querySelectorAll('.deed-card.done');
+          const cntEl = grp.querySelector('.deeds-group-count');
+          if (cntEl) cntEl.textContent = `${doneCards.length} / ${cards.length}`;
+        }
+        updateCheckinProgressOnly();
+      } else if (e.target.classList.contains('text-deed-input')) {
+        const val = e.target.value;
+        Store.setEntryValue(ui.selectedDate, deedId, val);
+        const done = val.trim().length > 0;
+        card.classList.toggle('done', done);
+        const badge = card.querySelector('.deed-status-badge');
+        if (badge) badge.textContent = done ? '有做 ✓' : '未填寫';
+        const grp = card.closest('.deeds-group');
+        if (grp) {
+          const cards = grp.querySelectorAll('.deed-card');
+          const doneCards = grp.querySelectorAll('.deed-card.done');
+          const cntEl = grp.querySelector('.deeds-group-count');
+          if (cntEl) cntEl.textContent = `${doneCards.length} / ${cards.length}`;
+        }
+        updateCheckinProgressOnly();
+      }
+    });
+
+    // 底部多行隨喜筆記
+    els.dailyJournalInput.addEventListener('input', (e) => {
+      const val = e.target.value;
+      Store.setJournal(ui.selectedDate, val);
+      els.journalCharCount.textContent = `${val.length} 字`;
+      els.journalSaveStatus.textContent = '已自動儲存';
+    });
+
+    els.manualSaveDayBtn.addEventListener('click', async () => {
+      Store.setJournal(ui.selectedDate, els.dailyJournalInput.value);
+      if (Store.getGasUrl()) {
+        const res = await Store.flushPendingSync();
+        if (res.ok) showToast('今日打卡與隨喜筆記已儲存並同步至 Google Sheet', 'success');
+        else showToast(`已存本機，雲端同步失敗：${res.error}`, 'error');
+      } else {
+        showToast('今日打卡與隨喜筆記已儲存於本機', 'success');
+      }
+    });
+
+    // ==================== 統計頁面事件 ====================
+    $$('[data-stats-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.statsMode = btn.dataset.statsMode;
+        els.sheetResultBanner.classList.add('hidden');
+        renderStatsView();
+      });
+    });
+
+    els.statsYearSelect.addEventListener('change', (e) => {
+      ui.statsYear = Number(e.target.value);
+      els.sheetResultBanner.classList.add('hidden');
+      renderStatsView();
+    });
+
+    els.statsMonthSelect.addEventListener('change', (e) => {
+      ui.statsMonth = Number(e.target.value);
+      els.sheetResultBanner.classList.add('hidden');
+      renderStatsView();
+    });
+
+    els.statsPrevPeriodBtn.addEventListener('click', () => {
+      if (ui.statsMode === 'month') {
+        ui.statsMonth -= 1;
+        if (ui.statsMonth < 1) {
+          ui.statsMonth = 12;
+          ui.statsYear -= 1;
+        }
+      } else {
+        ui.statsYear -= 1;
+      }
+      els.sheetResultBanner.classList.add('hidden');
+      renderStatsView();
+    });
+
+    els.statsNextPeriodBtn.addEventListener('click', () => {
+      if (ui.statsMode === 'month') {
+        ui.statsMonth += 1;
+        if (ui.statsMonth > 12) {
+          ui.statsMonth = 1;
+          ui.statsYear += 1;
+        }
+      } else {
+        ui.statsYear += 1;
+      }
+      els.sheetResultBanner.classList.add('hidden');
+      renderStatsView();
+    });
+
+    // 下載 CSV
+    els.exportCsvBtn.addEventListener('click', () => {
+      const csv = Store.exportStatsCsv(ui.statsMode, ui.statsYear, ui.statsMonth);
+      const filename = ui.statsMode === 'month'
+        ? `善行統計_${ui.statsYear}年${ui.statsMonth}月.csv`
+        : `善行統計_${ui.statsYear}年度總和.csv`;
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`已下載 ${filename}`, 'success');
+    });
+
+    // 按「產生表格」在 Google Sheet 產生月／年報表
+    els.generateSheetBtn.addEventListener('click', async () => {
+      if (!Store.getGasUrl()) {
+        showToast('請先至「善行與設定」輸入 GAS ID 才能在 Google Sheet 產生表格！', 'error', 3600);
+        switchTab('settings');
+        return;
+      }
+
+      els.generateSheetBtn.disabled = true;
+      const oldLabel = els.generateSheetBtnLabel.textContent;
+      els.generateSheetBtnLabel.textContent = '正在 Google Sheet 產生表格…';
+      els.sheetResultBanner.classList.add('hidden');
+
+      try {
+        const res = ui.statsMode === 'month'
+          ? await Store.generateMonthlySheet(ui.statsYear, ui.statsMonth)
+          : await Store.generateAnnualSheet(ui.statsYear);
+
+        if (res.ok && res.data) {
+          const sheetName = res.data.sheetName || '';
+          const sheetUrl = res.data.sheetUrl || '';
+          els.sheetResultText.textContent = `已成功在 Google Sheet 產生「${sheetName}」報表工作表！`;
+          if (sheetUrl) {
+            els.sheetResultLink.href = sheetUrl;
+            els.sheetResultLink.classList.remove('hidden');
+          } else {
+            els.sheetResultLink.classList.add('hidden');
+          }
+          els.sheetResultBanner.classList.remove('hidden');
+          showToast(`已產生工作表「${sheetName}」`, 'success', 3200);
+        } else {
+          showToast(`產生失敗：${res.error || '未知錯誤'}`, 'error', 4000);
+        }
+      } finally {
+        els.generateSheetBtn.disabled = false;
+        els.generateSheetBtnLabel.textContent = oldLabel;
+      }
+    });
+
+    // ==================== 設定頁面事件 ====================
+    els.openAddDeedBtn.addEventListener('click', () => openDeedModal(null));
+    els.closeDeedModalBtn.addEventListener('click', closeDeedModal);
+    els.cancelDeedModalBtn.addEventListener('click', closeDeedModal);
+    els.deedModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === els.deedModalBackdrop) closeDeedModal();
+    });
+
+    $$('input[name="deedMode"]').forEach((r) => {
+      r.addEventListener('change', updateModalModeVisibility);
+    });
+
+    els.deedForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = els.deedNameInput.value.trim();
+      if (!name) return;
+
+      const mode = document.querySelector('input[name="deedMode"]:checked')?.value || 'boolean';
+      const quickSteps = els.deedQuickStepsInput.value
+        .split(/[,，\s]+/)
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0);
+
+      const payload = {
+        name,
+        category: els.deedCategoryInput.value.trim(),
+        mode,
+        unit: els.deedUnitInput.value.trim(),
+        quickSteps,
+        placeholder: els.deedPlaceholderInput.value.trim()
+      };
+
+      const editId = els.deedEditId.value;
+      if (editId) {
+        Store.updateDeed(editId, payload);
+        showToast(`已更新善行「${name}」`, 'success');
+      } else {
+        Store.addDeed(payload);
+        showToast(`已新增善行「${name}」`, 'success');
+      }
+
+      closeDeedModal();
+      renderSettingsView();
+      updateSidebarSummary();
+    });
+
+    // 善行清單動作（排序、啟停用、編輯、刪除）
+    els.settingsDeedsList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act]');
+      const row = e.target.closest('[data-setting-deed-id]');
+      if (!btn || !row) return;
+      const id = row.dataset.settingDeedId;
+      const act = btn.dataset.act;
+      const deed = Store.getDeedById(id);
+      if (!deed) return;
+
+      if (act === 'up') {
+        Store.moveDeed(id, -1);
+        renderSettingsView();
+      } else if (act === 'down') {
+        Store.moveDeed(id, 1);
+        renderSettingsView();
+      } else if (act === 'toggle') {
+        Store.updateDeed(id, { active: deed.active === false });
+        renderSettingsView();
+        updateSidebarSummary();
+      } else if (act === 'edit') {
+        openDeedModal(id);
+      } else if (act === 'delete') {
+        if (confirm(`確定要刪除固定善行「${deed.name}」嗎？（歷史打卡資料仍保留於紀錄中）`)) {
+          Store.deleteDeed(id);
+          renderSettingsView();
+          updateSidebarSummary();
+          showToast(`已刪除「${deed.name}」`);
+        }
+      }
+    });
+
+    // GAS 設定
+    els.gasIdInput.addEventListener('input', updateGasPreviewText);
+
+    els.saveGasBtn.addEventListener('click', async () => {
+      const raw = els.gasIdInput.value.trim();
+      Store.updateSettings({ gasId: raw });
+      updateGasPreviewText();
+      if (!raw) {
+        showToast('已清除 GAS 設定，切換為本機離線模式');
+        return;
+      }
+      els.saveGasBtn.disabled = true;
+      els.saveGasBtn.textContent = '連線測試中…';
+      try {
+        const res = await Store.pullFromCloud();
+        if (res.ok) {
+          showToast('GAS 連線成功！已與 Google Sheet 完成同步', 'success', 3200);
+          renderSettingsView();
+          updateSidebarSummary();
+        } else {
+          showToast(`連線失敗，請確認 GAS ID 與部署權限（${res.error}）`, 'error', 4200);
+        }
+      } finally {
+        els.saveGasBtn.disabled = false;
+        els.saveGasBtn.textContent = '儲存並測試連線';
+      }
+    });
+
+    els.pullCloudBtn.addEventListener('click', async () => {
+      const res = await Store.pullFromCloud();
+      if (res.ok) {
+        showToast('已從 Google Sheet 載入最新資料', 'success');
+        renderSettingsView();
+        updateSidebarSummary();
+      } else {
+        showToast(`讀取失敗：${res.error}`, 'error');
+      }
+    });
+
+    els.pushAllCloudBtn.addEventListener('click', async () => {
+      const res = await Store.pushAllToCloud();
+      if (res.ok) showToast('已將全部善行設定與歷史紀錄推送至 Google Sheet', 'success');
+      else showToast(`推送失敗：${res.error}`, 'error');
+    });
+
+    // 備份與還原
+    els.exportJsonBtn.addEventListener('click', () => {
+      const data = Store.exportBackupJson();
+      const blob = new Blob([data], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `善行日誌備份_${Store.getLocalDateStr()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已匯出 JSON 備份檔', 'success');
+    });
+
+    els.importJsonInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          Store.importBackupJson(String(reader.result || ''));
+          showToast('備份還原成功！', 'success');
+          renderSettingsView();
+          updateSidebarSummary();
+        } catch (err) {
+          showToast(`還原失敗：${err.message}`, 'error');
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    els.resetDefaultDeedsBtn.addEventListener('click', () => {
+      if (confirm('確定要將固定善行清單恢復為預設 20 項（參考 2021 善行記錄範本）嗎？')) {
+        Store.resetDefaultDeeds();
+        renderSettingsView();
+        updateSidebarSummary();
+        showToast('已恢復預設固定善行清單', 'success');
+      }
+    });
+  }
+
+  // ==================== 啟動初始化 ====================
+  function init() {
+    Store.setSyncListener(renderSyncStatus);
+    applyThemeAndLayout();
+    bindEvents();
+
+    // 每次開網站初始頁面固定為「每日打卡」
+    switchTab('checkin');
+
+    // 若已設定 GAS ID，啟動時在背景靜默拉取雲端更新
+    if (Store.getGasUrl()) {
+      Store.pullFromCloud().then((res) => {
+        if (res.ok && ui.activeTab === 'checkin') {
+          renderCheckinView();
+        }
+      });
+    }
+  }
+
+  init();
+})();

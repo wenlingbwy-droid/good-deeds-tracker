@@ -1,0 +1,17 @@
+{
+  "name": "善行日誌・每日打卡與統計",
+  "short_name": "善行打卡",
+  "description": "每日善行打卡、隨喜筆記、月年統計與 Google Sheet 一鍵報表工具",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F6F2E9",
+  "theme_color": "#467554",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
