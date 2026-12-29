@@ -1,31 +1,35 @@
 /**
- * 善行日誌・每日打卡與統計 — Google Apps Script 後端 API（v1.1）
+ * 善行日誌・每日打卡與統計 — Google Apps Script 後端 API（v1.2）
  *
- * 功能：
- * 1. 自動維護 `Config_Deeds`（固定善行設定）與 `Daily_Records`（每日打卡＋隨喜筆記）兩張資料工作表。
- * 2. 支援網站端按下「產生本月 Google Sheet 表格」自動建立／更新格式化的月報表（如 `2026年12月`）。
- * 3. 支援網站端按下「產生年度 Google Sheet 表格」自動建立／更新格式化的年報表（如 `2026年度總和`）。
- * 4. 【v1.1 新增】跨模組連動自動打卡 API（`action: "external_checkin"` / `"checkin"`）：
- *    方便其他系統（如「背書打卡工具」、其他 GAS 專案、網頁或 iOS 捷徑）在完成指定任務時，
- *    自動幫善行系統對應項目打卡（支援依善行名稱 `deed_name` 或 `deed_id` 對應，且內建去重與防誤覆蓋機制）。
+ * 更新內容（v1.2）：
+ * 1. 【多裝置防呆合併同步】`action: "sync"` 改採「欄位級差異合併（entries_patch）」：
+ *    當手機與電腦同時開啟且未重新整理就各自打卡時，GAS 會在 LockService 鎖定內讀取試算表最新資料，
+ *    僅合併本次有異動的善行欄位，絕不覆蓋其他裝置已打的卡，並立即回傳合併後最新紀錄給前端！
+ * 2. 【善行封存與歷史名稱快照】
+ *    - `Config_Deeds` 新增 `archived`、`archived_at` 欄位，封存後的善行不再出現於每日打卡，但保留原名稱與模式供歷史統計。
+ *    - `Daily_Records` 新增 `readable_summary`（人類可讀摘要，如「晨起緣念:✓ | 拜佛:50 | 背書:3-1」）與
+ *      `deed_snapshot_json`（當日打卡善行的名稱／模式快照），即使原善行遭封存或刪除，歷史紀錄仍完全可辨識！
+ * 3. 【版本回報】所有 API 回應皆附帶 `version: "1.2"`，方便網站端確認前後端版本一致。
  *
- * 部署／更新步驟：
- * 1. 開啟您的 Google 試算表 →「擴充功能」→「Apps Script」。
- * 2. 全選貼入本檔案內容並儲存（Ctrl+S）。
- * 3. 若首次部署：點右上角「部署」→「新增部署作業」→ 選「網路應用程式」（執行身分：我；誰可以存取：所有人）。
- *    若更新程式：點「部署」→「管理部署作業」→ 點鉛筆「編輯」→ 版本改選「建立新版本」→「部署」（原 GAS ID 不變）。
+ * 更新既有部署步驟（原 GAS ID 不變）：
+ * 1. 開啟 Google 試算表 →「擴充功能」→「Apps Script」。
+ * 2. 全選覆蓋貼入本檔案內容並按 Ctrl+S 儲存。
+ * 3. 點右上角「部署」→「管理部署作業」→ 點目前部署右側鉛筆「編輯」→ 版本改選「建立新版本」→「部署」。
  */
 
+const GAS_VERSION = '1.2';
 const SHEET_DEEDS = 'Config_Deeds';
 const SHEET_RECORDS = 'Daily_Records';
 
 const DEED_HEADERS = [
   'id', 'name', 'category', 'mode', 'unit',
-  'quick_steps_json', 'placeholder', 'active', 'sort_order', 'updated_at'
+  'quick_steps_json', 'placeholder', 'active', 'sort_order', 'updated_at',
+  'archived', 'archived_at'
 ];
 
 const RECORD_HEADERS = [
-  'date', 'entries_json', 'journal', 'done_count', 'updated_at'
+  'date', 'entries_json', 'journal', 'done_count', 'updated_at',
+  'readable_summary', 'deed_snapshot_json'
 ];
 
 function jsonResponse_(obj) {
@@ -47,6 +51,19 @@ function getOrInitSheet_(name, headers) {
   } else if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
+  } else {
+    // 若試算表為舊版欄位數，自動往右補齊新版標題欄，不影響既有資料
+    const curCols = sheet.getLastColumn();
+    if (curCols < headers.length) {
+      const existingHdrs = sheet.getRange(1, 1, 1, curCols).getValues()[0];
+      const newHdrs = headers.slice(curCols);
+      sheet.getRange(1, curCols + 1, 1, newHdrs.length)
+        .setValues([newHdrs])
+        .setBackground('#CFE2F3')
+        .setFontWeight('bold');
+      // 保留原標題不動
+      void existingHdrs;
+    }
   }
   return sheet;
 }
@@ -75,33 +92,121 @@ function getTodayDateKey_() {
 
 function isEntryDone_(deed, value) {
   if (value === undefined || value === null || value === '') return false;
-  if (deed.mode === 'boolean') {
+  const mode = deed ? deed.mode : '';
+  if (mode === 'boolean') {
     return value === true || value === 1 || value === '1' || value === 'true';
   }
-  if (deed.mode === 'count') {
+  if (mode === 'count') {
     const n = Number(value);
     return !isNaN(n) && n > 0;
   }
-  if (deed.mode === 'text') {
+  if (mode === 'text') {
     return String(value).trim().length > 0;
   }
-  return false;
+  // 若找不到 deed 定義，有非空非 false 非 0 值即視為有做
+  if (value === false || value === 0 || value === '0' || value === 'false') return false;
+  return String(value).trim().length > 0;
 }
 
-function countDoneDeeds_(deeds, entries) {
+function countDoneDeeds_(deeds, entries, snapshot) {
+  const deedMap = {};
+  deeds.forEach((d) => { deedMap[d.id] = d; });
   let count = 0;
-  deeds.forEach((d) => {
-    if (d.active === false) return;
-    if (isEntryDone_(d, entries[d.id])) count += 1;
+  Object.keys(entries || {}).forEach((deedId) => {
+    const meta = deedMap[deedId] || (snapshot && snapshot[deedId]) || null;
+    if (isEntryDone_(meta, entries[deedId])) {
+      count += 1;
+    }
   });
   return count;
 }
 
 /**
- * 驗證選用 API Token：
- * 若使用者未在 GAS「專案設定 → 指令碼屬性」設定 EXTERNAL_API_TOKEN，則不驗證（開箱即用）；
- * 若有設定 EXTERNAL_API_TOKEN，外部呼叫必須帶相符的 token 參數。
+ * 產生當日人類可讀打卡摘要（方便直接在 Google Sheet 查看 Daily_Records）
+ * 例：晨起緣念:✓ | 拜佛:50拜 | 背書:3-1
  */
+function buildReadableSummary_(deeds, entries, snapshot) {
+  const deedMap = {};
+  deeds.forEach((d) => { deedMap[d.id] = d; });
+  const orderedIds = [];
+  deeds.forEach((d) => {
+    if (entries && Object.prototype.hasOwnProperty.call(entries, d.id)) {
+      orderedIds.push(d.id);
+    }
+  });
+  Object.keys(entries || {}).forEach((id) => {
+    if (orderedIds.indexOf(id) < 0) orderedIds.push(id);
+  });
+
+  const parts = [];
+  orderedIds.forEach((id) => {
+    const val = entries[id];
+    const meta = deedMap[id] || (snapshot && snapshot[id]) || { name: id, mode: 'text', unit: '' };
+    if (!isEntryDone_(meta, val)) return;
+    const label = meta.name || id;
+    if (meta.mode === 'boolean') {
+      parts.push(label + ':✓');
+    } else if (meta.mode === 'count') {
+      parts.push(label + ':' + val + (meta.unit || ''));
+    } else {
+      parts.push(label + ':' + String(val).trim());
+    }
+  });
+  return parts.join(' | ');
+}
+
+/**
+ * 為所有已打卡的 deedId 補齊名稱／分類／模式快照，確保未來刪除或封存仍可對應
+ */
+function enrichDeedSnapshot_(deeds, entries, existingSnapshot, incomingSnapshot) {
+  const snap = Object.assign({}, existingSnapshot || {}, incomingSnapshot || {});
+  const deedMap = {};
+  deeds.forEach((d) => { deedMap[d.id] = d; });
+
+  Object.keys(entries || {}).forEach((id) => {
+    const d = deedMap[id];
+    if (d) {
+      snap[id] = {
+        name: d.name,
+        category: d.category || '',
+        mode: d.mode || 'boolean',
+        unit: d.unit || ''
+      };
+    }
+  });
+  return snap;
+}
+
+/**
+ * 合併兩個裝置對同一天筆記的編輯（防呆：不互相覆蓋）
+ */
+function mergeJournalText_(existingJournal, baseJournal, newJournal) {
+  const cur = String(existingJournal || '');
+  const next = String(newJournal || '');
+  if (baseJournal === undefined || baseJournal === null) {
+    return next;
+  }
+  const base = String(baseJournal || '');
+  // 若雲端內容與本次編輯前的基準一致（或雲端原本為空），可直接套用新內容
+  if (!cur || cur === base || cur === next) {
+    return next;
+  }
+  // 雲端已被另一裝置修改過：若本次清空則保留雲端，否則合併兩邊不重複的行
+  if (!next.trim()) {
+    return cur;
+  }
+  const curLines = cur.split(/\r?\n/);
+  const nextLines = next.split(/\r?\n/);
+  const merged = curLines.slice();
+  nextLines.forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const exists = merged.some((m) => m.trim() === trimmed);
+    if (!exists) merged.push(line);
+  });
+  return merged.join('\n');
+}
+
 function verifyExternalToken_(providedToken) {
   const expected = PropertiesService.getScriptProperties().getProperty('EXTERNAL_API_TOKEN');
   if (!expected) return true;
@@ -113,16 +218,12 @@ function verifyExternalToken_(providedToken) {
  * - ?action=pull (預設)           : 讀取雲端善行設定與所有每日紀錄
  * - ?action=list_deeds            : 僅讀取固定善行清單（供其他模組查詢可用名稱與 ID）
  * - ?action=external_checkin      : 簡易 GET 跨模組打卡（也接受 action=checkin）
- *     參數：deed_name 或 deed_id、value（選填）、date（選填，預設今天）、
- *           merge_mode（選填：append/replace/add/set/max/keep）、source（選填）、
- *           journal_append（選填）、token（選填）
  */
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
     const action = String(params.action || 'pull').trim();
 
-    // 簡易 GET 跨模組打卡（適合 iOS 捷徑、簡易 Webhook 或其他系統直接呼叫）
     if (action === 'external_checkin' || action === 'checkin') {
       const lock = LockService.getScriptLock();
       lock.waitLock(25000);
@@ -153,14 +254,15 @@ function doGet(e) {
     if (action === 'list_deeds') {
       return jsonResponse_({
         ok: true,
-        version: '1.1',
+        version: GAS_VERSION,
         deeds: deeds.map((d) => ({
           id: d.id,
           name: d.name,
           category: d.category,
           mode: d.mode,
           unit: d.unit,
-          active: d.active
+          active: d.active,
+          archived: d.archived
         }))
       });
     }
@@ -170,22 +272,21 @@ function doGet(e) {
 
     return jsonResponse_({
       ok: true,
-      version: '1.1',
+      version: GAS_VERSION,
       spreadsheetName: ss.getName(),
       spreadsheetUrl: ss.getUrl(),
       deeds,
       records
     });
   } catch (err) {
-    return jsonResponse_({ ok: false, error: err.message });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: err.message });
   }
 }
 
 /**
  * POST :
- * - action = 'sync' / 'full_sync'      : 同步善行設定與每日打卡紀錄
- * - action = 'external_checkin'        : 【跨模組連動】由其他系統（如背書工具）自動幫指定善行打卡
- * - action = 'checkin'                 : external_checkin 別名
+ * - action = 'sync' / 'full_sync'      : 欄位級防呆合併同步（不覆蓋其他裝置的打卡紀錄）
+ * - action = 'external_checkin'        : 跨模組連動自動打卡
  * - action = 'generate_monthly_sheet'  : 產生／更新指定月份的格式化 Google Sheet 報表
  * - action = 'generate_annual_sheet'   : 產生／更新指定年份的「年度總和」格式化報表
  */
@@ -208,7 +309,6 @@ function doPost(e) {
       return handleGenerateAnnualSheet_(payload);
     }
 
-    // 同步善行設定與每日打卡紀錄
     const deedsSheet = getOrInitSheet_(SHEET_DEEDS, DEED_HEADERS);
     const recordsSheet = getOrInitSheet_(SHEET_RECORDS, RECORD_HEADERS);
 
@@ -216,67 +316,42 @@ function doPost(e) {
       replaceAllDeeds_(deedsSheet, payload.deeds);
     }
 
+    const latestDeeds = readDeeds_(deedsSheet);
+    let mergedRecords = [];
+
     if (Array.isArray(payload.records) && payload.records.length > 0) {
-      upsertRecords_(recordsSheet, payload.records);
+      mergedRecords = mergeUpsertRecords_(recordsSheet, latestDeeds, payload.records, action === 'full_sync');
     }
 
     return jsonResponse_({
       ok: true,
-      version: '1.1',
-      syncedAt: new Date().toISOString()
+      version: GAS_VERSION,
+      syncedAt: new Date().toISOString(),
+      mergedRecords
     });
   } catch (err) {
-    return jsonResponse_({ ok: false, error: err.message });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: err.message });
   } finally {
     lock.releaseLock();
   }
 }
 
 // ==================== 跨模組連動自動打卡核心程式 ====================
-/**
- * 供其他模組（例如：背書會考打卡工具）呼叫的自動打卡處理函式
- *
- * 呼叫範例（單項簡寫）：
- * {
- *   "action": "external_checkin",
- *   "source": "recite-tracker",       // 來源模組名稱（選填）
- *   "date": "2026-12-29",             // 日期 YYYY-MM-DD（選填，預設為試算表時區之今天）
- *   "deed_name": "背書",              // 以善行名稱或 deed_id 指定要打卡的項目
- *   "value": "廣論 3-1",              // 文字項填進度文字；次數項填數字；有做/沒做可省略（預設 true）
- *   "merge_mode": "append",           // 選填：
- *                                     //   - text 模式預設 "append"（自動去重附加），也可選 "replace" / "keep"
- *                                     //   - count 模式預設 "add"（累加），也可選 "set" / "max"
- *                                     //   - boolean 模式預設設為 true（傳 value: false 可取消）
- *   "journal_append": ""              // 選填：附加一段文字至當日隨喜筆記（自動去重）
- * }
- *
- * 呼叫範例（一次打卡多項）：
- * {
- *   "action": "external_checkin",
- *   "source": "recite-tracker",
- *   "date": "2026-12-29",
- *   "items": [
- *     { "deed_name": "背書", "value": "廣論 3-1", "merge_mode": "append" },
- *     { "deed_name": "心經", "value": 1, "merge_mode": "add" }
- *   ]
- * }
- */
 function handleExternalCheckin_(payload) {
   if (!verifyExternalToken_(payload.token)) {
-    return jsonResponse_({ ok: false, error: 'Token 驗證失敗' });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: 'Token 驗證失敗' });
   }
 
   const deedsSheet = getOrInitSheet_(SHEET_DEEDS, DEED_HEADERS);
   const recordsSheet = getOrInitSheet_(SHEET_RECORDS, RECORD_HEADERS);
 
-  let deeds = readDeeds_(deedsSheet);
+  const deeds = readDeeds_(deedsSheet);
   const source = String(payload.source || 'external').trim();
   const dateKey = payload.date ? formatDateKey_(payload.date) : getTodayDateKey_();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
-    return jsonResponse_({ ok: false, error: '日期格式需為 YYYY-MM-DD' });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: '日期格式需為 YYYY-MM-DD' });
   }
 
-  // 整理要打卡的項目陣列（相容單項簡寫與 items 批次陣列）
   let items = [];
   if (Array.isArray(payload.items) && payload.items.length > 0) {
     items = payload.items;
@@ -294,16 +369,16 @@ function handleExternalCheckin_(payload) {
   }
 
   if (items.length === 0 && !payload.journal_append) {
-    return jsonResponse_({ ok: false, error: '請提供 deed_name、deed_id、items 或 journal_append' });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: '請提供 deed_name、deed_id、items 或 journal_append' });
   }
 
-  // 讀取當日既有紀錄
   const existingRec = findRecordByDate_(recordsSheet, dateKey) || {
     date: dateKey,
     entries: {},
     journal: '',
     done_count: 0,
-    updated_at: ''
+    updated_at: '',
+    deed_snapshot: {}
   };
   const entries = Object.assign({}, existingRec.entries || {});
   let journal = String(existingRec.journal || '');
@@ -321,10 +396,12 @@ function handleExternalCheckin_(payload) {
       deed = deeds.find((d) => d.id === reqId) || null;
     }
     if (!deed && reqName) {
-      deed = deeds.find((d) => String(d.name || '').trim() === reqName) || null;
+      // 優先匹配未封存的善行，其次匹配全部
+      deed = deeds.find((d) => !d.archived && String(d.name || '').trim() === reqName)
+        || deeds.find((d) => String(d.name || '').trim() === reqName)
+        || null;
     }
 
-    // 若找不到且明確要求 auto_create，則自動新增至 Config_Deeds
     if (!deed && item.auto_create && reqName) {
       const mode = ['boolean', 'count', 'text'].indexOf(item.mode) >= 0 ? item.mode : 'boolean';
       deed = {
@@ -336,6 +413,8 @@ function handleExternalCheckin_(payload) {
         quickSteps: [],
         placeholder: '',
         active: true,
+        archived: false,
+        archivedAt: '',
         sortOrder: deeds.length + 1
       };
       deeds.push(deed);
@@ -376,14 +455,12 @@ function handleExternalCheckin_(payload) {
       } else if (mergeMode === 'max') {
         nextVal = Math.max(prevNum, Math.max(0, safeNum));
       } else {
-        // 預設 add（累加次數）
         nextVal = Math.max(0, prevNum + safeNum);
       }
 
       if (nextVal > 0) entries[deed.id] = nextVal;
       else delete entries[deed.id];
     } else {
-      // text 模式：有資料即算有做
       const prevText = String(prevVal || '').trim();
       const incomingText = String(item.value !== undefined && item.value !== null ? item.value : '').trim()
         || (source !== 'external' ? source + ' 已打卡' : '已打卡');
@@ -393,7 +470,6 @@ function handleExternalCheckin_(payload) {
       } else if (mergeMode === 'keep') {
         nextVal = prevText || incomingText;
       } else {
-        // 預設 append（以頓號「、」串接並自動去重，重複觸發不會重複寫入）
         if (!prevText) {
           nextVal = incomingText;
         } else {
@@ -418,7 +494,6 @@ function handleExternalCheckin_(payload) {
     });
   });
 
-  // 選填：附加文字到當日隨喜筆記（若已包含該段文字則略過，避免重複）
   const journalAppend = String(payload.journal_append || '').trim();
   if (journalAppend) {
     const existingLines = journal.split(/\r?\n/).map((l) => l.trim());
@@ -431,25 +506,30 @@ function handleExternalCheckin_(payload) {
     replaceAllDeeds_(deedsSheet, deeds);
   }
 
-  const doneCount = countDoneDeeds_(deeds, entries);
+  const snapshot = enrichDeedSnapshot_(deeds, entries, existingRec.deed_snapshot, null);
+  const doneCount = countDoneDeeds_(deeds, entries, snapshot);
+  const readableSummary = buildReadableSummary_(deeds, entries, snapshot);
   const nowIso = new Date().toISOString();
 
   if (updated.length > 0 || journalAppend) {
-    upsertRecords_(recordsSheet, [{
+    writeRecordRow_(recordsSheet, {
       date: dateKey,
       entries,
       journal,
       done_count: doneCount,
-      updated_at: nowIso
-    }]);
+      updated_at: nowIso,
+      readable_summary: readableSummary,
+      deed_snapshot: snapshot
+    });
   }
 
   return jsonResponse_({
     ok: updated.length > 0 || Boolean(journalAppend),
-    version: '1.1',
+    version: GAS_VERSION,
     source,
     date: dateKey,
     done_count: doneCount,
+    readable_summary: readableSummary,
     updated,
     skipped,
     updated_at: nowIso
@@ -460,7 +540,8 @@ function handleExternalCheckin_(payload) {
 function readDeeds_(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
-  const values = sheet.getRange(2, 1, lastRow - 1, DEED_HEADERS.length).getValues();
+  const colCount = Math.max(sheet.getLastColumn(), DEED_HEADERS.length);
+  const values = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
   const list = [];
   values.forEach((row, idx) => {
     const id = String(row[0] || '').trim();
@@ -470,6 +551,7 @@ function readDeeds_(sheet) {
       const parsed = JSON.parse(row[5] || '[]');
       if (Array.isArray(parsed)) quickSteps = parsed;
     } catch (_) {}
+    const archived = row[10] === true || String(row[10] || '').toUpperCase() === 'TRUE';
     list.push({
       id,
       name: String(row[1] || ''),
@@ -478,8 +560,10 @@ function readDeeds_(sheet) {
       unit: String(row[4] || ''),
       quickSteps,
       placeholder: String(row[6] || ''),
-      active: row[7] !== false && String(row[7]).toUpperCase() !== 'FALSE',
-      sortOrder: Number(row[8]) || idx + 1
+      active: !archived && row[7] !== false && String(row[7]).toUpperCase() !== 'FALSE',
+      sortOrder: Number(row[8]) || idx + 1,
+      archived,
+      archivedAt: String(row[11] || '')
     });
   });
   return list;
@@ -488,7 +572,8 @@ function readDeeds_(sheet) {
 function readRecords_(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
-  const values = sheet.getRange(2, 1, lastRow - 1, RECORD_HEADERS.length).getValues();
+  const colCount = Math.max(sheet.getLastColumn(), RECORD_HEADERS.length);
+  const values = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
   const list = [];
   values.forEach((row) => {
     const dateKey = formatDateKey_(row[0]);
@@ -498,12 +583,19 @@ function readRecords_(sheet) {
       const parsed = JSON.parse(row[1] || '{}');
       if (parsed && typeof parsed === 'object') entries = parsed;
     } catch (_) {}
+    let deedSnapshot = {};
+    try {
+      const parsedSnap = JSON.parse(row[6] || '{}');
+      if (parsedSnap && typeof parsedSnap === 'object') deedSnapshot = parsedSnap;
+    } catch (_) {}
     list.push({
       date: dateKey,
       entries,
       journal: String(row[2] || ''),
       done_count: Number(row[3]) || 0,
-      updated_at: String(row[4] || '')
+      updated_at: String(row[4] || ''),
+      readable_summary: String(row[5] || ''),
+      deed_snapshot: deedSnapshot
     });
   });
   return list;
@@ -513,20 +605,29 @@ function findRecordByDate_(sheet, targetDateKey) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return null;
   const dates = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  const colCount = Math.max(sheet.getLastColumn(), RECORD_HEADERS.length);
   for (let i = 0; i < dates.length; i += 1) {
     if (formatDateKey_(dates[i][0]) === targetDateKey) {
-      const row = sheet.getRange(i + 2, 1, 1, RECORD_HEADERS.length).getValues()[0];
+      const row = sheet.getRange(i + 2, 1, 1, colCount).getValues()[0];
       let entries = {};
       try {
         const parsed = JSON.parse(row[1] || '{}');
         if (parsed && typeof parsed === 'object') entries = parsed;
       } catch (_) {}
+      let deedSnapshot = {};
+      try {
+        const parsedSnap = JSON.parse(row[6] || '{}');
+        if (parsedSnap && typeof parsedSnap === 'object') deedSnapshot = parsedSnap;
+      } catch (_) {}
       return {
+        rowNum: i + 2,
         date: targetDateKey,
         entries,
         journal: String(row[2] || ''),
         done_count: Number(row[3]) || 0,
-        updated_at: String(row[4] || '')
+        updated_at: String(row[4] || ''),
+        readable_summary: String(row[5] || ''),
+        deed_snapshot: deedSnapshot
       };
     }
   }
@@ -536,58 +637,177 @@ function findRecordByDate_(sheet, targetDateKey) {
 function replaceAllDeeds_(sheet, deeds) {
   const lastRow = sheet.getLastRow();
   if (lastRow > 1) {
-    sheet.getRange(2, 1, lastRow - 1, DEED_HEADERS.length).clearContent();
+    sheet.getRange(2, 1, lastRow - 1, Math.max(sheet.getLastColumn(), DEED_HEADERS.length)).clearContent();
   }
   if (!deeds || deeds.length === 0) return;
 
   const nowIso = new Date().toISOString();
-  const rows = deeds.map((d, idx) => [
-    String(d.id || ''),
-    String(d.name || ''),
-    String(d.category || ''),
-    String(d.mode || 'boolean'),
-    String(d.unit || ''),
-    JSON.stringify(Array.isArray(d.quickSteps) ? d.quickSteps : []),
-    String(d.placeholder || ''),
-    d.active !== false,
-    Number(d.sortOrder) || idx + 1,
-    nowIso
-  ]);
+  const rows = deeds.map((d, idx) => {
+    const archived = Boolean(d.archived);
+    return [
+      String(d.id || ''),
+      String(d.name || ''),
+      String(d.category || ''),
+      String(d.mode || 'boolean'),
+      String(d.unit || ''),
+      JSON.stringify(Array.isArray(d.quickSteps) ? d.quickSteps : []),
+      String(d.placeholder || ''),
+      !archived && d.active !== false,
+      Number(d.sortOrder) || idx + 1,
+      nowIso,
+      archived,
+      archived ? String(d.archivedAt || nowIso) : ''
+    ];
+  });
   sheet.getRange(2, 1, rows.length, DEED_HEADERS.length).setValues(rows);
 }
 
-function upsertRecords_(sheet, records) {
+function writeRecordRow_(sheet, rec) {
+  const existing = findRecordByDate_(sheet, rec.date);
+  const rowArr = [
+    rec.date,
+    JSON.stringify(rec.entries || {}),
+    String(rec.journal || ''),
+    Number(rec.done_count) || 0,
+    String(rec.updated_at || new Date().toISOString()),
+    String(rec.readable_summary || ''),
+    JSON.stringify(rec.deed_snapshot || {})
+  ];
+  if (existing && existing.rowNum) {
+    sheet.getRange(existing.rowNum, 1).setNumberFormat('@');
+    sheet.getRange(existing.rowNum, 1, 1, RECORD_HEADERS.length).setValues([rowArr]);
+  } else {
+    const targetRow = sheet.getLastRow() + 1;
+    sheet.getRange(targetRow, 1).setNumberFormat('@');
+    sheet.getRange(targetRow, 1, 1, RECORD_HEADERS.length).setValues([rowArr]);
+  }
+}
+
+/**
+ * 欄位級安全合併寫入（核心防呆機制）：
+ * - 若收到 `entries_patch`：只更新本次有變動的 deedId，絕不覆蓋其他裝置在試算表上已打的卡！
+ * - 若收到 `full_sync` 且無 `entries_patch`：對現有試算表紀錄做安全聯集合併（保留雲端獨有打卡項），避免全量推送蓋掉另一裝置資料。
+ */
+function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
   const lastRow = sheet.getLastRow();
-  const dateToRow = {};
+  const colCount = Math.max(sheet.getLastColumn(), RECORD_HEADERS.length);
+  const existingByDate = {};
 
   if (lastRow > 1) {
-    const existingDates = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-    existingDates.forEach((r, idx) => {
-      const key = formatDateKey_(r[0]);
-      if (key) dateToRow[key] = idx + 2;
+    const allValues = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
+    allValues.forEach((row, idx) => {
+      const key = formatDateKey_(row[0]);
+      if (!key) return;
+      let entries = {};
+      try {
+        const parsed = JSON.parse(row[1] || '{}');
+        if (parsed && typeof parsed === 'object') entries = parsed;
+      } catch (_) {}
+      let snap = {};
+      try {
+        const parsedSnap = JSON.parse(row[6] || '{}');
+        if (parsedSnap && typeof parsedSnap === 'object') snap = parsedSnap;
+      } catch (_) {}
+      existingByDate[key] = {
+        rowNum: idx + 2,
+        date: key,
+        entries,
+        journal: String(row[2] || ''),
+        done_count: Number(row[3]) || 0,
+        updated_at: String(row[4] || ''),
+        readable_summary: String(row[5] || ''),
+        deed_snapshot: snap
+      };
     });
   }
 
+  const nowIso = new Date().toISOString();
   const newRows = [];
-  records.forEach((rec) => {
+  const mergedResults = [];
+
+  incomingRecords.forEach((rec) => {
     const dateKey = formatDateKey_(rec.date);
     if (!dateKey) return;
+
+    const existing = existingByDate[dateKey] || null;
+    const mergedEntries = Object.assign({}, existing ? existing.entries : {});
+    let mergedJournal = existing ? existing.journal : '';
+
+    if (rec.entries_patch && typeof rec.entries_patch === 'object') {
+      // 欄位級增量合併：只套用有異動的 deedId，其餘保留雲端原值！
+      Object.keys(rec.entries_patch).forEach((deedId) => {
+        const val = rec.entries_patch[deedId];
+        if (val === null || val === undefined || val === false || val === '' || val === 0) {
+          delete mergedEntries[deedId];
+        } else {
+          mergedEntries[deedId] = val;
+        }
+      });
+    } else if (rec.entries && typeof rec.entries === 'object') {
+      // 相容舊版前端或全量推送：與雲端做聯集合併，不清空其他裝置獨有的打卡項
+      Object.keys(rec.entries).forEach((deedId) => {
+        const val = rec.entries[deedId];
+        if (val !== null && val !== undefined && val !== false && val !== '' && val !== 0) {
+          mergedEntries[deedId] = val;
+        } else if (!isFullSync) {
+          delete mergedEntries[deedId];
+        }
+      });
+    }
+
+    if (rec.journal_changed === true) {
+      mergedJournal = mergeJournalText_(mergedJournal, rec.base_journal, rec.journal);
+    } else if (!existing && rec.journal) {
+      mergedJournal = String(rec.journal);
+    } else if (isFullSync && rec.journal && !mergedJournal) {
+      mergedJournal = String(rec.journal);
+    }
+
+    const mergedSnapshot = enrichDeedSnapshot_(
+      deeds,
+      mergedEntries,
+      existing ? existing.deed_snapshot : null,
+      rec.deed_snapshot || null
+    );
+    const doneCount = countDoneDeeds_(deeds, mergedEntries, mergedSnapshot);
+    const readableSummary = buildReadableSummary_(deeds, mergedEntries, mergedSnapshot);
+
     const rowArr = [
       dateKey,
-      JSON.stringify(rec.entries || {}),
-      String(rec.journal || ''),
-      Number(rec.done_count) || 0,
-      String(rec.updated_at || new Date().toISOString())
+      JSON.stringify(mergedEntries),
+      mergedJournal,
+      doneCount,
+      nowIso,
+      readableSummary,
+      JSON.stringify(mergedSnapshot)
     ];
-    const rowNum = dateToRow[dateKey];
-    if (rowNum) {
-      const rng = sheet.getRange(rowNum, 1, 1, RECORD_HEADERS.length);
-      sheet.getRange(rowNum, 1).setNumberFormat('@');
-      rng.setValues([rowArr]);
+
+    if (existing && existing.rowNum) {
+      sheet.getRange(existing.rowNum, 1).setNumberFormat('@');
+      sheet.getRange(existing.rowNum, 1, 1, RECORD_HEADERS.length).setValues([rowArr]);
+      existing.entries = mergedEntries;
+      existing.journal = mergedJournal;
+      existing.deed_snapshot = mergedSnapshot;
     } else {
       newRows.push(rowArr);
-      dateToRow[dateKey] = lastRow + newRows.length;
+      existingByDate[dateKey] = {
+        rowNum: lastRow + newRows.length,
+        date: dateKey,
+        entries: mergedEntries,
+        journal: mergedJournal,
+        deed_snapshot: mergedSnapshot
+      };
     }
+
+    mergedResults.push({
+      date: dateKey,
+      entries: mergedEntries,
+      journal: mergedJournal,
+      done_count: doneCount,
+      updated_at: nowIso,
+      readable_summary: readableSummary,
+      deed_snapshot: mergedSnapshot
+    });
   });
 
   if (newRows.length > 0) {
@@ -595,6 +815,8 @@ function upsertRecords_(sheet, records) {
     sheet.getRange(startRow, 1, newRows.length, 1).setNumberFormat('@');
     sheet.getRange(startRow, 1, newRows.length, RECORD_HEADERS.length).setValues(newRows);
   }
+
+  return mergedResults;
 }
 
 // ==================== 產生月報表（參考 2021善行記錄「7」工作表） ====================
@@ -606,7 +828,7 @@ function handleGenerateMonthlySheet_(payload) {
   const days = Array.isArray(payload.days) ? payload.days : [];
 
   if (!year || !month || deeds.length === 0) {
-    return jsonResponse_({ ok: false, error: '缺少月份或固定善行設定資料' });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: '缺少月份或固定善行設定資料' });
   }
 
   const sheetName = year + '年' + month + '月';
@@ -627,7 +849,6 @@ function handleGenerateMonthlySheet_(payload) {
   const lastDataRow = firstDataRow + days.length - 1;
   const totalRows = lastDataRow;
 
-  // 先將文字模式欄與筆記欄設為純文字，避免如 "3-1" 被試算表轉成日期
   deeds.forEach((d, idx) => {
     if (d.mode === 'text') {
       sheet.getRange(firstDataRow, deedStartCol + idx, days.length, 1).setNumberFormat('@');
@@ -635,7 +856,6 @@ function handleGenerateMonthlySheet_(payload) {
   });
   sheet.getRange(firstDataRow, journalCol, days.length, 1).setNumberFormat('@');
 
-  // 第 1 列：分類群組表頭
   const row1 = new Array(totalCols).fill('');
   row1[0] = '月份';
   row1[journalCol - 1] = '筆記';
@@ -656,7 +876,6 @@ function handleGenerateMonthlySheet_(payload) {
     }
   }
 
-  // 第 2 列：月份數字 + 各善行名稱
   const row2 = new Array(totalCols).fill('');
   row2[0] = month;
   row2[1] = '星期';
@@ -666,7 +885,6 @@ function handleGenerateMonthlySheet_(payload) {
   });
   row2[journalCol - 1] = '心情／善行筆記';
 
-  // 第 3 列：各項總和公式
   const row3 = new Array(totalCols).fill('');
   row3[2] = '總和';
   deeds.forEach((d, idx) => {
@@ -680,7 +898,6 @@ function handleGenerateMonthlySheet_(payload) {
   const journalColLetter = colToLetter_(journalCol);
   row3[journalCol - 1] = '=COUNTA(' + journalColLetter + firstDataRow + ':' + journalColLetter + lastDataRow + ')';
 
-  // 第 4 列起：每日打卡資料
   const firstDeedLetter = colToLetter_(deedStartCol);
   const lastDeedLetter = colToLetter_(lastDeedCol);
   const dataRows = days.map((d, idx) => {
@@ -704,7 +921,6 @@ function handleGenerateMonthlySheet_(payload) {
     sheet.getRange(m[0], m[1], m[2], m[3]).merge();
   });
 
-  // 視覺樣式
   const fullRange = sheet.getRange(1, 1, totalRows, totalCols);
   fullRange
     .setFontFamily('Noto Sans TC')
@@ -757,6 +973,7 @@ function handleGenerateMonthlySheet_(payload) {
   const sheetUrl = ss.getUrl() + '#gid=' + sheet.getSheetId();
   return jsonResponse_({
     ok: true,
+    version: GAS_VERSION,
     sheetName,
     sheetId: sheet.getSheetId(),
     sheetUrl
@@ -771,7 +988,7 @@ function handleGenerateAnnualSheet_(payload) {
   const months = Array.isArray(payload.months) ? payload.months : [];
 
   if (!year || deeds.length === 0) {
-    return jsonResponse_({ ok: false, error: '缺少年份或固定善行設定資料' });
+    return jsonResponse_({ ok: false, version: GAS_VERSION, error: '缺少年份或固定善行設定資料' });
   }
 
   const sheetName = year + '年度總和';
@@ -846,6 +1063,7 @@ function handleGenerateAnnualSheet_(payload) {
   const sheetUrl = ss.getUrl() + '#gid=' + sheet.getSheetId();
   return jsonResponse_({
     ok: true,
+    version: GAS_VERSION,
     sheetName,
     sheetId: sheet.getSheetId(),
     sheetUrl

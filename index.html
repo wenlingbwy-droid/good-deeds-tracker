@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/style.css?v=1.2.0">
 </head>
 <body data-theme="light" data-layout="auto">
   <div class="app-shell">
@@ -23,7 +23,7 @@
       <div class="sidebar-brand">
         <div class="brand-seal" aria-hidden="true">善</div>
         <div class="brand-text">
-          <h1 class="brand-title">善行日誌</h1>
+          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.2.0</span></h1>
           <p class="brand-sub">每日隨喜打卡・雲端報表</p>
         </div>
       </div>
@@ -84,7 +84,7 @@
       <div class="mobile-brand">
         <div class="brand-seal sm" aria-hidden="true">善</div>
         <div>
-          <span class="mobile-brand-title">善行日誌</span>
+          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.2.0</span></span>
           <span class="mobile-brand-sub" id="mobileHeaderSub">每日打卡</span>
         </div>
       </div>
@@ -99,6 +99,12 @@
 
     <!-- ==================== Main Content ==================== -->
     <main class="main-content">
+      <!-- 偵測到新版本提示列（預防瀏覽器讀取舊快取） -->
+      <div class="update-banner hidden" id="appUpdateBanner">
+        <span id="appUpdateBannerText">偵測到新版網站程式，建議立即重新整理以使用最新功能。</span>
+        <button type="button" class="btn btn-sm btn-primary" id="reloadAppBtn">立即更新</button>
+      </div>
+
       <!-- ==================== VIEW 1: 每日打卡 (預設初始頁) ==================== -->
       <section class="view-section active" id="view-checkin" aria-label="每日打卡">
         <div class="checkin-top-panel">
@@ -254,6 +260,15 @@
             <div class="settings-deeds-list" id="settingsDeedsList">
               <!-- JS 動態產生 -->
             </div>
+
+            <!-- 已封存／結束的善行（保留歷史紀錄對應） -->
+            <details class="archived-deeds-box hidden" id="archivedDeedsBox">
+              <summary>已封存／結束的善行（<span id="archivedDeedsCount">0</span> 項・保留歷史統計對應）</summary>
+              <p class="archived-deeds-desc">封存後的善行不會出現在每日打卡頁，但歷史月／年報表與試算表紀錄仍完整保留其原始名稱與統計數據，隨時可恢復啟用。</p>
+              <div class="settings-deeds-list" id="archivedDeedsList">
+                <!-- JS 動態產生 -->
+              </div>
+            </details>
           </div>
 
           <!-- 右欄：GAS 雲端同步與系統偏好 -->
@@ -348,9 +363,21 @@ Content-Type: text/plain;charset=utf-8
 
             <div class="panel-card">
               <div class="panel-header">
-                <h2 class="panel-title">資料備份與還原</h2>
+                <h2 class="panel-title">版本資訊與資料備份</h2>
               </div>
-              <div class="btn-row">
+              <div class="version-info-box">
+                <div class="version-info-row">
+                  <span>網站前端版本</span>
+                  <strong id="settingsAppVersion">v1.2.0</strong>
+                </div>
+                <div class="version-info-row">
+                  <span>GAS 後端版本</span>
+                  <strong id="settingsGasVersion">尚未連線</strong>
+                </div>
+                <p class="version-warn hidden" id="gasVersionWarn">⚠️ 您的 GAS 後端版本較舊，請更新試算表的 <code>Code.gs</code> 並重新部署「建立新版本」，即可啟用多裝置防覆蓋合併與歷史快照功能。</p>
+              </div>
+              <div class="btn-row" style="margin-top:12px;">
+                <button type="button" class="btn btn-outline btn-sm" id="checkUpdateBtn">檢查更新／強制重整</button>
                 <button type="button" class="btn btn-outline btn-sm" id="exportJsonBtn">匯出 JSON 備份</button>
                 <label class="btn btn-outline btn-sm file-btn-label">
                   匯入 JSON 還原
@@ -461,7 +488,7 @@ Content-Type: text/plain;charset=utf-8
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./js/store.js"></script>
-  <script src="./js/app.js"></script>
+  <script src="./js/store.js?v=1.2.0"></script>
+  <script src="./js/app.js?v=1.2.0"></script>
 </body>
 </html>

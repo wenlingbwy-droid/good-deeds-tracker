@@ -32,6 +32,11 @@
     desktopThemeBtn: $('#desktopThemeBtn'),
     desktopThemeLabel: $('#desktopThemeLabel'),
     mobileThemeBtn: $('#mobileThemeBtn'),
+    desktopVersionBadge: $('#desktopVersionBadge'),
+    mobileVersionBadge: $('#mobileVersionBadge'),
+    appUpdateBanner: $('#appUpdateBanner'),
+    appUpdateBannerText: $('#appUpdateBannerText'),
+    reloadAppBtn: $('#reloadAppBtn'),
 
     // Check-in view
     prevDayBtn: $('#prevDayBtn'),
@@ -76,6 +81,9 @@
     // Settings view
     openAddDeedBtn: $('#openAddDeedBtn'),
     settingsDeedsList: $('#settingsDeedsList'),
+    archivedDeedsBox: $('#archivedDeedsBox'),
+    archivedDeedsCount: $('#archivedDeedsCount'),
+    archivedDeedsList: $('#archivedDeedsList'),
     gasIdInput: $('#gasIdInput'),
     gasUrlPreview: $('#gasUrlPreview'),
     saveGasBtn: $('#saveGasBtn'),
@@ -83,6 +91,10 @@
     pushAllCloudBtn: $('#pushAllCloudBtn'),
     cloudStatusBox: $('#cloudStatusBox'),
     cloudStatusText: $('#cloudStatusText'),
+    settingsAppVersion: $('#settingsAppVersion'),
+    settingsGasVersion: $('#settingsGasVersion'),
+    gasVersionWarn: $('#gasVersionWarn'),
+    checkUpdateBtn: $('#checkUpdateBtn'),
     exportJsonBtn: $('#exportJsonBtn'),
     importJsonInput: $('#importJsonInput'),
 
@@ -152,7 +164,7 @@
   }
 
   // ==================== 同步狀態指示 ====================
-  function renderSyncStatus({ status, text }) {
+  function renderSyncStatus({ status, text, gasVersion }) {
     [els.desktopSyncPill, els.mobileSyncPill].forEach((pill) => {
       if (!pill) return;
       const dot = pill.querySelector('.sync-dot');
@@ -166,6 +178,20 @@
       els.cloudStatusText.textContent = Store.getGasUrl()
         ? `狀態：${text}`
         : '尚未連結 Google Sheet（目前儲存於此瀏覽器本機）';
+    }
+    const gVer = gasVersion || Store.getCloudGasVersion();
+    if (els.settingsGasVersion) {
+      if (!Store.getGasUrl()) {
+        els.settingsGasVersion.textContent = '未連線（離線模式）';
+        els.gasVersionWarn.classList.add('hidden');
+      } else if (gVer) {
+        els.settingsGasVersion.textContent = `v${gVer}`;
+        const numVer = parseFloat(gVer);
+        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.2);
+      } else {
+        els.settingsGasVersion.textContent = '尚未偵測（請測試連線）';
+        els.gasVersionWarn.classList.add('hidden');
+      }
     }
   }
 
@@ -459,6 +485,7 @@
                 <span class="stat-bar-name">
                   ${escapeHtml(ds.deed.name)}
                   <span class="mode-tag ${ds.deed.mode}">${ds.deed.mode === 'boolean' ? '勾選' : ds.deed.mode === 'count' ? '次數' : '文字'}</span>
+                  ${ds.deed.archived || ds.deed.isHistorical ? '<span class="mode-tag archived">已封存</span>' : ''}
                 </span>
                 <span class="stat-bar-val">${valLabel}</span>
               </div>
@@ -631,7 +658,8 @@
 
   // ==================== VIEW 3: 設定頁面 ====================
   function renderSettingsView() {
-    const deeds = Store.getDeeds({ onlyActive: false });
+    const deeds = Store.getDeeds({ onlyActive: false, includeArchived: false });
+    const archivedDeeds = Store.getArchivedDeeds();
     const modeName = { boolean: '有做／沒做', count: '做了幾次', text: '文字（有資料即有做）' };
 
     if (deeds.length === 0) {
@@ -645,23 +673,52 @@
                 <span>${escapeHtml(d.name)}</span>
                 ${d.category ? `<span class="setting-deed-cat">${escapeHtml(d.category)}</span>` : ''}
                 <span class="mode-tag ${d.mode}">${modeName[d.mode] || '有做／沒做'}</span>
-                ${d.active === false ? '<span class="setting-deed-cat">已停用</span>' : ''}
+                ${d.active === false ? '<span class="setting-deed-cat">暫停中</span>' : ''}
               </div>
             </div>
             <div class="setting-deed-actions">
               <button type="button" class="mini-action-btn" data-act="up" title="上移" ${idx === 0 ? 'disabled' : ''}>↑</button>
               <button type="button" class="mini-action-btn" data-act="down" title="下移" ${idx === deeds.length - 1 ? 'disabled' : ''}>↓</button>
-              <button type="button" class="mini-action-btn" data-act="toggle">${d.active === false ? '啟用' : '停用'}</button>
+              <button type="button" class="mini-action-btn" data-act="toggle">${d.active === false ? '啟用' : '暫停'}</button>
               <button type="button" class="mini-action-btn" data-act="edit">編輯</button>
-              <button type="button" class="mini-action-btn danger" data-act="delete">刪除</button>
+              <button type="button" class="mini-action-btn danger" data-act="archive" title="移出打卡清單，並完整保留歷史紀錄對應">封存</button>
             </div>
           </div>
         `)
         .join('');
     }
 
+    // 已封存的善行清單
+    els.archivedDeedsCount.textContent = String(archivedDeeds.length);
+    els.archivedDeedsBox.classList.toggle('hidden', archivedDeeds.length === 0);
+    if (archivedDeeds.length > 0) {
+      els.archivedDeedsList.innerHTML = archivedDeeds
+        .map((d) => {
+          const usedDays = Store.countDeedUsageDays(d.id);
+          const archDate = d.archivedAt ? String(d.archivedAt).slice(0, 10) : '';
+          return `
+            <div class="setting-deed-row inactive" data-setting-deed-id="${escapeHtml(d.id)}">
+              <div class="setting-deed-info">
+                <div class="setting-deed-title">
+                  <span>${escapeHtml(d.name)}</span>
+                  ${d.category ? `<span class="setting-deed-cat">${escapeHtml(d.category)}</span>` : ''}
+                  <span class="mode-tag ${d.mode}">${modeName[d.mode] || '有做／沒做'}</span>
+                  <span class="setting-deed-cat">歷史 ${usedDays} 天${archDate ? `・${archDate} 封存` : ''}</span>
+                </div>
+              </div>
+              <div class="setting-deed-actions">
+                <button type="button" class="mini-action-btn" data-act="restore">恢復啟用</button>
+                <button type="button" class="mini-action-btn danger" data-act="perm-delete">徹底刪除</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
     const s = Store.getSettings();
     els.gasIdInput.value = s.gasId || '';
+    if (els.settingsAppVersion) els.settingsAppVersion.textContent = Store.APP_VERSION;
     updateGasPreviewText();
     applyThemeAndLayout();
   }
@@ -1069,8 +1126,8 @@
       updateSidebarSummary();
     });
 
-    // 善行清單動作（排序、啟停用、編輯、刪除）
-    els.settingsDeedsList.addEventListener('click', (e) => {
+    // 善行清單動作（排序、暫停啟用、編輯、封存）
+    const handleSettingsDeedAction = (e) => {
       const btn = e.target.closest('[data-act]');
       const row = e.target.closest('[data-setting-deed-id]');
       if (!btn || !row) return;
@@ -1091,14 +1148,69 @@
         updateSidebarSummary();
       } else if (act === 'edit') {
         openDeedModal(id);
-      } else if (act === 'delete') {
-        if (confirm(`確定要刪除固定善行「${deed.name}」嗎？（歷史打卡資料仍保留於紀錄中）`)) {
-          Store.deleteDeed(id);
+      } else if (act === 'archive') {
+        if (confirm(`確定要封存「${deed.name}」嗎？\n封存後不會再出現在每日打卡頁，但歷史月／年統計仍會完整保留此善行名稱與紀錄，未來隨時可恢復。`)) {
+          Store.archiveDeed(id);
           renderSettingsView();
           updateSidebarSummary();
-          showToast(`已刪除「${deed.name}」`);
+          showToast(`已封存「${deed.name}」（歷史紀錄已完整保留）`, 'success');
+        }
+      } else if (act === 'restore') {
+        Store.restoreDeed(id);
+        renderSettingsView();
+        updateSidebarSummary();
+        showToast(`已恢復啟用「${deed.name}」`, 'success');
+      } else if (act === 'perm-delete') {
+        const usedDays = Store.countDeedUsageDays(id);
+        const msg = usedDays > 0
+          ? `「${deed.name}」有 ${usedDays} 天的歷史打卡紀錄。\n徹底刪除後會從設定清單移除（但每日紀錄的名稱快照仍會保留對應）。建議一般情況保留在「已封存」即可，確定要徹底刪除嗎？`
+          : `確定要徹底刪除「${deed.name}」嗎？`;
+        if (confirm(msg)) {
+          Store.deleteDeedPermanently(id);
+          renderSettingsView();
+          updateSidebarSummary();
+          showToast(`已徹底刪除「${deed.name}」`);
         }
       }
+    };
+    els.settingsDeedsList.addEventListener('click', handleSettingsDeedAction);
+    els.archivedDeedsList.addEventListener('click', handleSettingsDeedAction);
+
+    // 版本更新與強制重整（預防讀取舊快取）
+    const hardReloadFresh = () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('v', String(Date.now()));
+      window.location.replace(url.toString());
+    };
+    els.reloadAppBtn.addEventListener('click', hardReloadFresh);
+    els.checkUpdateBtn.addEventListener('click', async () => {
+      els.checkUpdateBtn.disabled = true;
+      els.checkUpdateBtn.textContent = '檢查中…';
+      try {
+        const res = await Store.checkAppUpdate();
+        if (res.ok && res.hasUpdate) {
+          showToast(`發現新版本 ${res.latest}，即將重新載入…`, 'success', 1500);
+          setTimeout(hardReloadFresh, 900);
+        } else {
+          if (confirm(`目前版本為 ${Store.APP_VERSION}（已是最新）。要強制清除快取並重新整理嗎？`)) {
+            hardReloadFresh();
+          }
+        }
+      } finally {
+        els.checkUpdateBtn.disabled = false;
+        els.checkUpdateBtn.textContent = '檢查更新／強制重整';
+      }
+    });
+
+    // 切回分頁／解鎖手機時自動同步雲端最新資料（防呆：避免看舊畫面）
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        Store.pullIfStale(15000);
+        runVersionCheck();
+      }
+    });
+    window.addEventListener('focus', () => {
+      Store.pullIfStale(15000);
     });
 
     // GAS 設定
@@ -1178,21 +1290,55 @@
     });
   }
 
+  async function runVersionCheck() {
+    const res = await Store.checkAppUpdate();
+    if (res.ok && res.hasUpdate) {
+      els.appUpdateBannerText.textContent = `偵測到新版本 ${res.latest}（目前為 ${res.current}），請點右側按鈕更新以載入最新程式。`;
+      els.appUpdateBanner.classList.remove('hidden');
+    }
+  }
+
   // ==================== 啟動初始化 ====================
   function init() {
+    if (els.desktopVersionBadge) els.desktopVersionBadge.textContent = Store.APP_VERSION;
+    if (els.mobileVersionBadge) els.mobileVersionBadge.textContent = Store.APP_VERSION;
+    if (els.settingsAppVersion) els.settingsAppVersion.textContent = Store.APP_VERSION;
+
     Store.setSyncListener(renderSyncStatus);
+    Store.setRemoteMergeListener(({ reason }) => {
+      // 當背景合併或同步帶入其他裝置（例如手機）的打卡資料時，自動刷新目前畫面（不干擾正在輸入的焦點）
+      const activeEl = document.activeElement;
+      const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+      if (!isTyping) {
+        if (ui.activeTab === 'checkin') renderCheckinView();
+        else if (ui.activeTab === 'stats') renderStatsView();
+        else if (ui.activeTab === 'settings') renderSettingsView();
+      } else {
+        updateCheckinProgressOnly();
+      }
+      if (reason === 'sync-merge') {
+        showToast('已自動合併其他裝置的打卡紀錄', 'success', 2400);
+      }
+    });
+
     applyThemeAndLayout();
     bindEvents();
 
     // 每次開網站初始頁面固定為「每日打卡」
     switchTab('checkin');
 
-    // 若已設定 GAS ID，啟動時在背景靜默拉取雲端更新
+    // 檢查是否有新版網站已部署
+    runVersionCheck();
+
+    // 若已設定 GAS ID，啟動時在背景靜默拉取雲端最新資料（並推送先前未送完的欄位異動）
     if (Store.getGasUrl()) {
       Store.pullFromCloud().then((res) => {
-        if (res.ok && ui.activeTab === 'checkin') {
-          renderCheckinView();
+        if (res.ok) {
+          if (ui.activeTab === 'checkin') renderCheckinView();
+          else if (ui.activeTab === 'stats') renderStatsView();
+          else if (ui.activeTab === 'settings') renderSettingsView();
         }
+        Store.flushPendingSync();
       });
     }
   }

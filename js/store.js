@@ -1,17 +1,21 @@
 /**
- * 善行日誌 — 資料狀態管理、LocalStorage 持久化、GAS 雲端同步與統計計算
+ * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
+  const APP_VERSION = 'v1.2.0';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
-  const SYNC_DEBOUNCE_MS = 1800;
+  const PENDING_KEY = 'good_deeds_pending_patches_v1';
+  const SYNC_DEBOUNCE_MS = 1600;
 
   const WEEKDAYS_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
   const MONTHS_ZH = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
 
   let syncTimer = null;
-  let pendingDates = new Set();
-  let pendingDeedsDirty = false;
+  let isSyncing = false;
+  let lastPullAt = 0;
+  let cloudGasVersion = '';
   let onSyncStateChange = () => {};
+  let onRemoteDataMerged = () => {};
 
   function getLocalDateStr(d = new Date()) {
     const y = d.getFullYear();
@@ -45,9 +49,9 @@ window.GoodDeedsStore = (() => {
 
   function createDefaultState() {
     return {
-      version: 1,
+      version: 2,
       deeds: [], // 初始為空白，由使用者自行新增或透過 GAS ID 從 Google Sheet 同步載入
-      records: {}, // 'YYYY-MM-DD' -> { entries: { [deedId]: true | number | string }, journal: string, updatedAt: string }
+      records: {}, // 'YYYY-MM-DD' -> { entries, journal, updatedAt, deedSnapshot }
       settings: {
         gasId: '',
         theme: 'light',
@@ -65,7 +69,13 @@ window.GoodDeedsStore = (() => {
       return {
         ...base,
         ...parsed,
-        deeds: Array.isArray(parsed.deeds) ? parsed.deeds : [],
+        deeds: Array.isArray(parsed.deeds)
+          ? parsed.deeds.map((d) => ({
+              ...d,
+              archived: Boolean(d.archived),
+              archivedAt: d.archivedAt || ''
+            }))
+          : [],
         records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
         settings: { ...base.settings, ...(parsed.settings || {}) }
       };
@@ -75,7 +85,26 @@ window.GoodDeedsStore = (() => {
     }
   }
 
+  /**
+   * 欄位級待同步佇列（持久化至 localStorage，防呆避免多裝置互相覆蓋）
+   * 結構：{ deedsDirty: boolean, dates: { [dateStr]: { entries: { [deedId]: val | null }, journalChanged: boolean, baseJournal?: string } } }
+   */
+  function loadPending() {
+    try {
+      const raw = localStorage.getItem(PENDING_KEY);
+      if (!raw) return { deedsDirty: false, dates: {} };
+      const parsed = JSON.parse(raw);
+      return {
+        deedsDirty: Boolean(parsed.deedsDirty),
+        dates: parsed.dates && typeof parsed.dates === 'object' ? parsed.dates : {}
+      };
+    } catch (_) {
+      return { deedsDirty: false, dates: {} };
+    }
+  }
+
   let state = loadState();
+  let pending = loadPending();
 
   function saveLocal() {
     try {
@@ -85,8 +114,18 @@ window.GoodDeedsStore = (() => {
     }
   }
 
+  function savePending() {
+    try {
+      localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    } catch (_) {}
+  }
+
+  function hasPendingChanges() {
+    return pending.deedsDirty || Object.keys(pending.dates).length > 0;
+  }
+
   function emitSync(status, text) {
-    onSyncStateChange({ status, text });
+    onSyncStateChange({ status, text, gasVersion: cloudGasVersion });
   }
 
   function setSyncListener(fn) {
@@ -99,8 +138,16 @@ window.GoodDeedsStore = (() => {
     }
   }
 
+  function setRemoteMergeListener(fn) {
+    onRemoteDataMerged = typeof fn === 'function' ? fn : () => {};
+  }
+
   function getGasUrl() {
     return normalizeGasUrl(state.settings.gasId);
+  }
+
+  function getCloudGasVersion() {
+    return cloudGasVersion;
   }
 
   function getSettings() {
@@ -111,14 +158,27 @@ window.GoodDeedsStore = (() => {
     state.settings = { ...state.settings, ...partial };
     saveLocal();
     if (!getGasUrl()) {
+      cloudGasVersion = '';
       emitSync('offline', '離線本機');
     }
   }
 
-  // ==================== 善行定義管理 ====================
-  function getDeeds({ onlyActive = false } = {}) {
+  // ==================== 善行定義與封存管理 ====================
+  function getDeeds({ onlyActive = false, includeArchived = false } = {}) {
     const list = [...state.deeds].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-    return onlyActive ? list.filter((d) => d.active !== false) : list;
+    if (onlyActive) {
+      return list.filter((d) => !d.archived && d.active !== false);
+    }
+    if (!includeArchived) {
+      return list.filter((d) => !d.archived);
+    }
+    return list;
+  }
+
+  function getArchivedDeeds() {
+    return [...state.deeds]
+      .filter((d) => Boolean(d.archived))
+      .sort((a, b) => String(b.archivedAt || '').localeCompare(String(a.archivedAt || '')));
   }
 
   function getDeedById(id) {
@@ -148,6 +208,8 @@ window.GoodDeedsStore = (() => {
       quickSteps: mode === 'count' ? quickSteps : [],
       placeholder: mode === 'text' ? String(data.placeholder || '').trim() : '',
       active: true,
+      archived: false,
+      archivedAt: '',
       sortOrder: state.deeds.length + 1
     };
     state.deeds.push(newDeed);
@@ -182,19 +244,76 @@ window.GoodDeedsStore = (() => {
   }
 
   function moveDeed(id, direction) {
-    normalizeOrder();
-    const idx = state.deeds.findIndex((d) => d.id === id);
+    // 僅在未封存善行間調整順序
+    const visible = getDeeds({ onlyActive: false, includeArchived: false });
+    const idx = visible.findIndex((d) => d.id === id);
     const target = idx + direction;
-    if (idx < 0 || target < 0 || target >= state.deeds.length) return;
-    const temp = state.deeds[idx];
-    state.deeds[idx] = state.deeds[target];
-    state.deeds[target] = temp;
-    state.deeds.forEach((d, i) => { d.sortOrder = i + 1; });
+    if (idx < 0 || target < 0 || target >= visible.length) return;
+    const tmpOrder = visible[idx].sortOrder;
+    visible[idx].sortOrder = visible[target].sortOrder;
+    visible[target].sortOrder = tmpOrder;
+    normalizeOrder();
     saveLocal();
     markDeedsDirty();
   }
 
-  function deleteDeed(id) {
+  /**
+   * 封存善行（取代直接硬刪除）：
+   * - 不再顯示於每日打卡與啟用清單
+   * - 完整保留名稱、分類與模式，歷史月／年統計及試算表對應完全不遺失
+   */
+  function archiveDeed(id) {
+    const deed = getDeedById(id);
+    if (!deed) return;
+    deed.archived = true;
+    deed.active = false;
+    deed.archivedAt = new Date().toISOString();
+    saveLocal();
+    markDeedsDirty();
+  }
+
+  function restoreDeed(id) {
+    const deed = getDeedById(id);
+    if (!deed) return;
+    deed.archived = false;
+    deed.active = true;
+    deed.archivedAt = '';
+    saveLocal();
+    markDeedsDirty();
+  }
+
+  function countDeedUsageDays(id) {
+    let days = 0;
+    const deed = getDeedById(id);
+    Object.values(state.records || {}).forEach((rec) => {
+      if (!rec || !rec.entries) return;
+      const meta = deed || rec.deedSnapshot?.[id];
+      if (isEntryDone(meta, rec.entries[id])) days += 1;
+    });
+    return days;
+  }
+
+  /**
+   * 徹底刪除（刪除前會確保歷史紀錄中皆已寫入該善行的名稱快照，確保歷史對應永不遺失）
+   */
+  function deleteDeedPermanently(id) {
+    const deed = getDeedById(id);
+    if (deed) {
+      Object.keys(state.records || {}).forEach((dateStr) => {
+        const rec = state.records[dateStr];
+        if (rec && rec.entries && Object.prototype.hasOwnProperty.call(rec.entries, id)) {
+          if (!rec.deedSnapshot) rec.deedSnapshot = {};
+          if (!rec.deedSnapshot[id]) {
+            rec.deedSnapshot[id] = {
+              name: deed.name,
+              category: deed.category || '',
+              mode: deed.mode || 'boolean',
+              unit: deed.unit || ''
+            };
+          }
+        }
+      });
+    }
     state.deeds = state.deeds.filter((d) => d.id !== id);
     normalizeOrder();
     saveLocal();
@@ -204,83 +323,133 @@ window.GoodDeedsStore = (() => {
   // ==================== 每日打卡紀錄 ====================
   function getDayRecord(dateStr) {
     const rec = state.records[dateStr];
-    if (!rec) return { entries: {}, journal: '', updatedAt: '' };
+    if (!rec) return { entries: {}, journal: '', updatedAt: '', deedSnapshot: {} };
     return {
       entries: { ...(rec.entries || {}) },
       journal: String(rec.journal || ''),
-      updatedAt: rec.updatedAt || ''
+      updatedAt: rec.updatedAt || '',
+      deedSnapshot: { ...(rec.deedSnapshot || {}) }
     };
   }
 
   function isEntryDone(deed, value) {
     if (value === undefined || value === null || value === '') return false;
-    if (deed.mode === 'boolean') {
+    const mode = deed ? deed.mode : '';
+    if (mode === 'boolean') {
       return value === true || value === 1 || value === '1' || value === 'true';
     }
-    if (deed.mode === 'count') {
+    if (mode === 'count') {
       const n = Number(value);
       return Number.isFinite(n) && n > 0;
     }
-    if (deed.mode === 'text') {
+    if (mode === 'text') {
       return String(value).trim().length > 0;
     }
-    return false;
+    if (value === false || value === 0 || value === '0' || value === 'false') return false;
+    return String(value).trim().length > 0;
   }
 
-  function formatEntryForDisplay(deed, value) {
-    if (!isEntryDone(deed, value)) return '';
-    if (deed.mode === 'boolean') return '1';
-    if (deed.mode === 'count') return String(Number(value));
-    return String(value).trim();
+  function ensureDatePending(dateStr) {
+    if (!pending.dates[dateStr]) {
+      pending.dates[dateStr] = { entries: {}, journalChanged: false };
+    }
+    return pending.dates[dateStr];
   }
 
   function setEntryValue(dateStr, deedId, rawValue) {
     const deed = getDeedById(deedId);
     if (!deed) return;
     if (!state.records[dateStr]) {
-      state.records[dateStr] = { entries: {}, journal: '', updatedAt: '' };
+      state.records[dateStr] = { entries: {}, journal: '', updatedAt: '', deedSnapshot: {} };
+    }
+    if (!state.records[dateStr].deedSnapshot) {
+      state.records[dateStr].deedSnapshot = {};
     }
     const entries = state.records[dateStr].entries;
+    const pDate = ensureDatePending(dateStr);
 
+    let patchVal = null;
     if (deed.mode === 'boolean') {
-      if (rawValue) entries[deedId] = true;
-      else delete entries[deedId];
+      if (rawValue) {
+        entries[deedId] = true;
+        patchVal = true;
+      } else {
+        delete entries[deedId];
+        patchVal = null;
+      }
     } else if (deed.mode === 'count') {
       const num = Math.max(0, Number(rawValue) || 0);
-      if (num > 0) entries[deedId] = num;
-      else delete entries[deedId];
+      if (num > 0) {
+        entries[deedId] = num;
+        patchVal = num;
+      } else {
+        delete entries[deedId];
+        patchVal = null;
+      }
     } else if (deed.mode === 'text') {
       const txt = String(rawValue ?? '');
-      if (txt.trim().length > 0) entries[deedId] = txt;
-      else delete entries[deedId];
+      if (txt.trim().length > 0) {
+        entries[deedId] = txt;
+        patchVal = txt;
+      } else {
+        delete entries[deedId];
+        patchVal = null;
+      }
     }
 
+    // 寫入當日善行名稱快照，避免未來刪除後歷史資料找不到對應項目
+    if (patchVal !== null) {
+      state.records[dateStr].deedSnapshot[deedId] = {
+        name: deed.name,
+        category: deed.category || '',
+        mode: deed.mode,
+        unit: deed.unit || ''
+      };
+    }
+
+    pDate.entries[deedId] = patchVal;
     state.records[dateStr].updatedAt = new Date().toISOString();
     saveLocal();
-    markDateDirty(dateStr);
+    savePending();
+    scheduleSync();
   }
 
   function setJournal(dateStr, text) {
     if (!state.records[dateStr]) {
-      state.records[dateStr] = { entries: {}, journal: '', updatedAt: '' };
+      state.records[dateStr] = { entries: {}, journal: '', updatedAt: '', deedSnapshot: {} };
+    }
+    const pDate = ensureDatePending(dateStr);
+    if (!pDate.journalChanged) {
+      // 記錄編輯前基準文字，讓 GAS 可偵測多裝置併發編輯並合併不覆蓋
+      pDate.baseJournal = String(state.records[dateStr].journal || '');
+      pDate.journalChanged = true;
     }
     state.records[dateStr].journal = String(text ?? '');
     state.records[dateStr].updatedAt = new Date().toISOString();
     saveLocal();
-    markDateDirty(dateStr);
+    savePending();
+    scheduleSync();
   }
 
-  function getDayDoneCount(dateStr, deedsList = getDeeds({ onlyActive: true })) {
+  function getDayDoneCount(dateStr, deedsList = null) {
     const rec = getDayRecord(dateStr);
+    if (deedsList) {
+      let done = 0;
+      deedsList.forEach((d) => {
+        if (isEntryDone(d, rec.entries[d.id])) done += 1;
+      });
+      return done;
+    }
+    // 計算當日所有有效打卡項（含已封存／歷史快照項）
     let done = 0;
-    deedsList.forEach((d) => {
-      if (isEntryDone(d, rec.entries[d.id])) done += 1;
+    Object.keys(rec.entries).forEach((id) => {
+      const meta = getDeedById(id) || rec.deedSnapshot?.[id];
+      if (isEntryDone(meta, rec.entries[id])) done += 1;
     });
     return done;
   }
 
   function getRecentTextValue(deedId, beforeDateStr) {
-    // 往前找最近 14 天內該文字善行的紀錄作為提示
     for (let i = 1; i <= 14; i += 1) {
       const d = shiftDateStr(beforeDateStr, -i);
       const val = state.records[d]?.entries?.[deedId];
@@ -292,14 +461,12 @@ window.GoodDeedsStore = (() => {
   }
 
   function getCurrentStreak(refDateStr = getLocalDateStr()) {
-    const activeDeeds = getDeeds({ onlyActive: true });
     let streak = 0;
     let cursor = refDateStr;
-    // 若今天還沒打卡，從昨天算起是否持續連勝
-    if (getDayDoneCount(cursor, activeDeeds) === 0) {
+    if (getDayDoneCount(cursor) === 0) {
       cursor = shiftDateStr(cursor, -1);
     }
-    while (getDayDoneCount(cursor, activeDeeds) > 0) {
+    while (getDayDoneCount(cursor) > 0) {
       streak += 1;
       cursor = shiftDateStr(cursor, -1);
       if (streak > 3650) break;
@@ -307,10 +474,55 @@ window.GoodDeedsStore = (() => {
     return streak;
   }
 
+  // ==================== 歷史統計善行解析（自動納入該期間有紀錄的已封存／已刪除善行） ====================
+  function resolveDeedsForPeriod(dateStrList) {
+    const activeDeeds = getDeeds({ onlyActive: true });
+    const includedIds = new Set(activeDeeds.map((d) => d.id));
+    const historicalExtras = [];
+
+    // 掃描該期間所有紀錄，找出「不在目前啟用清單中，但該期間確實有打卡紀錄」的善行
+    const foundExtraIds = new Map(); // id -> fallback snapshot
+    dateStrList.forEach((dateStr) => {
+      const rec = state.records[dateStr];
+      if (!rec || !rec.entries) return;
+      Object.keys(rec.entries).forEach((deedId) => {
+        if (includedIds.has(deedId)) return;
+        const known = getDeedById(deedId);
+        const snap = rec.deedSnapshot?.[deedId];
+        const meta = known || snap || { name: deedId, category: '歷史封存', mode: 'text', unit: '' };
+        if (isEntryDone(meta, rec.entries[deedId])) {
+          if (!foundExtraIds.has(deedId)) {
+            foundExtraIds.set(deedId, known ? { ...known, isHistorical: true } : {
+              id: deedId,
+              name: snap?.name || `已移除善行(${deedId.slice(-4)})`,
+              category: snap?.category || '歷史善行',
+              mode: snap?.mode || (typeof rec.entries[deedId] === 'number' ? 'count' : rec.entries[deedId] === true ? 'boolean' : 'text'),
+              unit: snap?.unit || '',
+              active: false,
+              archived: true,
+              isHistorical: true,
+              sortOrder: 9999
+            });
+          }
+        }
+      });
+    });
+
+    foundExtraIds.forEach((deedObj) => historicalExtras.push(deedObj));
+    historicalExtras.sort((a, b) => (a.sortOrder || 9999) - (b.sortOrder || 9999));
+
+    return [...activeDeeds, ...historicalExtras];
+  }
+
   // ==================== 月／年統計計算 ====================
   function computeMonthlyStats(year, month) {
-    const deeds = getDeeds({ onlyActive: true });
     const daysInMonth = new Date(year, month, 0).getDate();
+    const dateStrList = [];
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      dateStrList.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+    }
+
+    const deeds = resolveDeedsForPeriod(dateStrList);
     const days = [];
     const deedStats = deeds.map((deed) => ({
       deed,
@@ -324,7 +536,7 @@ window.GoodDeedsStore = (() => {
     const journals = [];
 
     for (let day = 1; day <= daysInMonth; day += 1) {
-      const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const dateStr = dateStrList[day - 1];
       const dt = new Date(year, month - 1, day);
       const dow = dt.getDay();
       const isWeekend = dow === 0 || dow === 6;
@@ -401,7 +613,15 @@ window.GoodDeedsStore = (() => {
   }
 
   function computeAnnualStats(year) {
-    const deeds = getDeeds({ onlyActive: true });
+    // 收集全年日期以解析所有該年有紀錄的善行（含已封存項目）
+    const allYearDates = [];
+    for (let m = 1; m <= 12; m += 1) {
+      const dim = new Date(year, m, 0).getDate();
+      for (let d = 1; d <= dim; d += 1) {
+        allYearDates.push(`${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+      }
+    }
+    const deeds = resolveDeedsForPeriod(allYearDates);
     const months = [];
     const annualTotals = deeds.map((deed) => ({
       deed,
@@ -417,11 +637,15 @@ window.GoodDeedsStore = (() => {
       totalCheckedDays += ms.checkedInDays;
       totalChecks += ms.totalChecks;
 
+      const msById = new Map(ms.deedStats.map((ds) => [ds.deed.id, ds]));
       const monthValues = {};
-      ms.deedStats.forEach((ds, idx) => {
-        monthValues[ds.deed.id] = ds.totalValue;
-        annualTotals[idx].totalValue += ds.totalValue;
-        annualTotals[idx].doneDays += ds.doneDays;
+      deeds.forEach((deed, idx) => {
+        const ds = msById.get(deed.id);
+        const val = ds ? ds.totalValue : 0;
+        const dDays = ds ? ds.doneDays : 0;
+        monthValues[deed.id] = val;
+        annualTotals[idx].totalValue += val;
+        annualTotals[idx].doneDays += dDays;
       });
 
       months.push({
@@ -448,14 +672,10 @@ window.GoodDeedsStore = (() => {
     };
   }
 
-  // ==================== 雲端同步（GAS） ====================
-  function markDateDirty(dateStr) {
-    pendingDates.add(dateStr);
-    scheduleSync();
-  }
-
+  // ==================== 欄位級安全雲端同步（GAS） ====================
   function markDeedsDirty() {
-    pendingDeedsDirty = true;
+    pending.deedsDirty = true;
+    savePending();
     scheduleSync();
   }
 
@@ -472,16 +692,48 @@ window.GoodDeedsStore = (() => {
     }, SYNC_DEBOUNCE_MS);
   }
 
-  function buildRecordPayloadRow(dateStr) {
-    const rec = getDayRecord(dateStr);
-    const activeDeeds = getDeeds({ onlyActive: true });
-    return {
-      date: dateStr,
-      entries: rec.entries,
-      journal: rec.journal,
-      done_count: getDayDoneCount(dateStr, activeDeeds),
-      updated_at: rec.updatedAt || new Date().toISOString()
+  /**
+   * 將雲端回傳的單日紀錄安全合併回本機，同時保留「傳送期間剛輸入、尚未送出的本機欄位」
+   */
+  function applyRemoteRecordSafely(remoteRec) {
+    if (!remoteRec || !remoteRec.date) return false;
+    const dateStr = String(remoteRec.date).slice(0, 10);
+    const localRec = state.records[dateStr];
+    const localPending = pending.dates[dateStr];
+
+    const remoteEntries = remoteRec.entries && typeof remoteRec.entries === 'object' ? { ...remoteRec.entries } : {};
+    const mergedEntries = { ...remoteEntries };
+
+    // 若本機仍有未送出的欄位異動，優先覆蓋保留本機未送出欄位
+    if (localPending && localPending.entries) {
+      Object.keys(localPending.entries).forEach((deedId) => {
+        const val = localPending.entries[deedId];
+        if (val === null) delete mergedEntries[deedId];
+        else mergedEntries[deedId] = val;
+      });
+    }
+
+    const remoteJournal = String(remoteRec.journal || '');
+    const mergedJournal = (localPending && localPending.journalChanged && localRec)
+      ? localRec.journal
+      : remoteJournal;
+
+    const mergedSnapshot = {
+      ...(localRec?.deedSnapshot || {}),
+      ...(remoteRec.deed_snapshot || {})
     };
+
+    const prevJson = localRec ? JSON.stringify({ e: localRec.entries, j: localRec.journal }) : '';
+    const nextJson = JSON.stringify({ e: mergedEntries, j: mergedJournal });
+
+    state.records[dateStr] = {
+      entries: mergedEntries,
+      journal: mergedJournal,
+      updatedAt: remoteRec.updated_at || new Date().toISOString(),
+      deedSnapshot: mergedSnapshot
+    };
+
+    return prevJson !== nextJson;
   }
 
   async function flushPendingSync() {
@@ -494,23 +746,57 @@ window.GoodDeedsStore = (() => {
       clearTimeout(syncTimer);
       syncTimer = null;
     }
+    if (isSyncing) {
+      scheduleSync();
+      return { ok: true, deferred: true };
+    }
 
-    const datesToSend = Array.from(pendingDates);
-    const sendDeeds = pendingDeedsDirty;
-    pendingDates.clear();
-    pendingDeedsDirty = false;
+    const sendDeeds = pending.deedsDirty;
+    const datesSnapshot = {};
+    Object.keys(pending.dates).forEach((dateStr) => {
+      const p = pending.dates[dateStr];
+      datesSnapshot[dateStr] = {
+        entries: { ...(p.entries || {}) },
+        journalChanged: Boolean(p.journalChanged),
+        baseJournal: p.baseJournal
+      };
+    });
 
-    if (datesToSend.length === 0 && !sendDeeds) {
+    const dateKeys = Object.keys(datesSnapshot);
+    if (!sendDeeds && dateKeys.length === 0) {
       emitSync('synced', `已同步 ${formatTimeHHMM()}`);
       return { ok: true };
     }
 
-    emitSync('syncing', '同步中…');
+    // 先從 pending 移除本次即將送出的快照（若傳送期間使用者繼續操作，會累積成下一批）
+    pending.deedsDirty = false;
+    pending.dates = {};
+    savePending();
+
+    const recordsPayload = dateKeys.map((dateStr) => {
+      const rec = getDayRecord(dateStr);
+      const patch = datesSnapshot[dateStr];
+      const item = {
+        date: dateStr,
+        entries_patch: patch.entries,
+        journal_changed: patch.journalChanged,
+        deed_snapshot: rec.deedSnapshot || {},
+        updated_at: rec.updatedAt || new Date().toISOString()
+      };
+      if (patch.journalChanged) {
+        item.journal = rec.journal;
+        item.base_journal = patch.baseJournal;
+      }
+      return item;
+    });
+
+    isSyncing = true;
+    emitSync('syncing', '安全合併同步中…');
     try {
       const body = {
         action: 'sync',
-        deeds: sendDeeds ? getDeeds() : null,
-        records: datesToSend.map(buildRecordPayloadRow)
+        deeds: sendDeeds ? getDeeds({ includeArchived: true }) : null,
+        records: recordsPayload
       };
       const res = await fetch(url, {
         method: 'POST',
@@ -521,26 +807,65 @@ window.GoodDeedsStore = (() => {
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '同步失敗');
 
+      if (json.version) cloudGasVersion = String(json.version);
+
+      // 套用 GAS 回傳的「合併後最新紀錄」（立即帶入手機或其他裝置的打卡！）
+      let mergedAnyRemoteDiff = false;
+      if (Array.isArray(json.mergedRecords)) {
+        json.mergedRecords.forEach((mRec) => {
+          if (applyRemoteRecordSafely(mRec)) mergedAnyRemoteDiff = true;
+        });
+        saveLocal();
+      }
+
       emitSync('synced', `已同步 ${formatTimeHHMM()}`);
-      return { ok: true, data: json };
+      if (mergedAnyRemoteDiff) {
+        onRemoteDataMerged({ reason: 'sync-merge' });
+      }
+      return { ok: true, data: json, mergedRemote: mergedAnyRemoteDiff };
     } catch (err) {
-      datesToSend.forEach((d) => pendingDates.add(d));
-      if (sendDeeds) pendingDeedsDirty = true;
+      // 失敗時將本次未送出內容還原回 pending（不覆蓋傳送期間的新修改）
+      if (sendDeeds) pending.deedsDirty = true;
+      dateKeys.forEach((dateStr) => {
+        const oldP = datesSnapshot[dateStr];
+        const curP = ensureDatePending(dateStr);
+        curP.entries = { ...oldP.entries, ...curP.entries };
+        if (oldP.journalChanged && !curP.journalChanged) {
+          curP.journalChanged = true;
+          curP.baseJournal = oldP.baseJournal;
+        }
+      });
+      savePending();
       emitSync('error', '同步待重試');
       return { ok: false, error: err.message };
+    } finally {
+      isSyncing = false;
+      if (hasPendingChanges()) scheduleSync();
     }
   }
 
   async function pushAllToCloud() {
     const url = getGasUrl();
     if (!url) return { ok: false, error: '請先設定 GAS ID' };
-    emitSync('syncing', '全量推送中…');
+    emitSync('syncing', '安全全量推送中…');
     try {
       const allDates = Object.keys(state.records);
+      const recordsPayload = allDates.map((dateStr) => {
+        const rec = getDayRecord(dateStr);
+        return {
+          date: dateStr,
+          entries: rec.entries,
+          journal: rec.journal,
+          journal_changed: Boolean(rec.journal),
+          base_journal: '',
+          deed_snapshot: rec.deedSnapshot || {},
+          updated_at: rec.updatedAt || new Date().toISOString()
+        };
+      });
       const body = {
         action: 'full_sync',
-        deeds: getDeeds(),
-        records: allDates.map(buildRecordPayloadRow)
+        deeds: getDeeds({ includeArchived: true }),
+        records: recordsPayload
       };
       const res = await fetch(url, {
         method: 'POST',
@@ -550,8 +875,16 @@ window.GoodDeedsStore = (() => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '雲端寫入失敗');
-      pendingDates.clear();
-      pendingDeedsDirty = false;
+
+      if (json.version) cloudGasVersion = String(json.version);
+      pending = { deedsDirty: false, dates: {} };
+      savePending();
+
+      if (Array.isArray(json.mergedRecords)) {
+        json.mergedRecords.forEach((mRec) => applyRemoteRecordSafely(mRec));
+        saveLocal();
+      }
+
       emitSync('synced', `已同步 ${formatTimeHHMM()}`);
       return { ok: true, data: json };
     } catch (err) {
@@ -560,18 +893,21 @@ window.GoodDeedsStore = (() => {
     }
   }
 
-  async function pullFromCloud() {
+  async function pullFromCloud({ silent = false } = {}) {
     const url = getGasUrl();
     if (!url) return { ok: false, error: '請先設定 GAS ID' };
-    emitSync('syncing', '讀取雲端中…');
+    if (!silent) emitSync('syncing', '讀取雲端中…');
     try {
       const sep = url.includes('?') ? '&' : '?';
-      const res = await fetch(`${url}${sep}action=pull&t=${Date.now()}`);
+      const res = await fetch(`${url}${sep}action=pull&t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '讀取雲端失敗');
 
-      if (Array.isArray(json.deeds) && json.deeds.length > 0) {
+      if (json.version) cloudGasVersion = String(json.version);
+      lastPullAt = Date.now();
+
+      if (Array.isArray(json.deeds) && !pending.deedsDirty) {
         state.deeds = json.deeds.map((d, idx) => ({
           id: String(d.id),
           name: String(d.name || ''),
@@ -580,34 +916,53 @@ window.GoodDeedsStore = (() => {
           unit: String(d.unit || ''),
           quickSteps: Array.isArray(d.quickSteps) ? d.quickSteps : [],
           placeholder: String(d.placeholder || ''),
-          active: d.active !== false && d.active !== 'false' && d.active !== 'FALSE',
+          archived: Boolean(d.archived),
+          archivedAt: String(d.archivedAt || ''),
+          active: !d.archived && d.active !== false && d.active !== 'false' && d.active !== 'FALSE',
           sortOrder: Number(d.sortOrder) || idx + 1
         }));
       }
 
+      let changedCount = 0;
       if (Array.isArray(json.records)) {
         json.records.forEach((r) => {
-          if (!r || !r.date) return;
-          const dateStr = String(r.date).slice(0, 10);
-          const localRec = state.records[dateStr];
-          const cloudTime = r.updated_at ? Date.parse(r.updated_at) : 0;
-          const localTime = localRec && localRec.updatedAt ? Date.parse(localRec.updatedAt) : 0;
-          if (!localRec || cloudTime >= localTime) {
-            state.records[dateStr] = {
-              entries: r.entries && typeof r.entries === 'object' ? r.entries : {},
-              journal: String(r.journal || ''),
-              updatedAt: r.updated_at || new Date().toISOString()
-            };
-          }
+          if (applyRemoteRecordSafely(r)) changedCount += 1;
         });
       }
 
       saveLocal();
-      emitSync('synced', `已連線 ${formatTimeHHMM()}`);
-      return { ok: true, data: json };
+      emitSync('synced', `已同步 ${formatTimeHHMM()}`);
+      if (changedCount > 0) {
+        onRemoteDataMerged({ reason: 'pull', changedCount });
+      }
+      return { ok: true, data: json, changedCount };
     } catch (err) {
-      emitSync('error', '連線失敗');
+      if (!silent) emitSync('error', '連線失敗');
       return { ok: false, error: err.message };
+    }
+  }
+
+  async function pullIfStale(minIntervalMs = 15000) {
+    if (!getGasUrl()) return { ok: false, skipped: true };
+    if (Date.now() - lastPullAt < minIntervalMs) return { ok: false, skipped: true };
+    return pullFromCloud({ silent: true });
+  }
+
+  // ==================== 版本檢查（防讀舊快取） ====================
+  async function checkAppUpdate() {
+    try {
+      const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return { ok: false };
+      const json = await res.json();
+      const latest = String(json.version || '').trim();
+      return {
+        ok: true,
+        current: APP_VERSION,
+        latest,
+        hasUpdate: Boolean(latest && latest !== APP_VERSION)
+      };
+    } catch (_) {
+      return { ok: false };
     }
   }
 
@@ -648,6 +1003,7 @@ window.GoodDeedsStore = (() => {
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '產生月報表失敗');
 
+      if (json.version) cloudGasVersion = String(json.version);
       emitSync('synced', `已產生 ${formatTimeHHMM()}`);
       return { ok: true, data: json };
     } catch (err) {
@@ -688,6 +1044,7 @@ window.GoodDeedsStore = (() => {
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '產生年報表失敗');
 
+      if (json.version) cloudGasVersion = String(json.version);
       emitSync('synced', `已產生 ${formatTimeHHMM()}`);
       return { ok: true, data: json };
     } catch (err) {
@@ -714,7 +1071,6 @@ window.GoodDeedsStore = (() => {
     };
     saveLocal();
     markDeedsDirty();
-    Object.keys(state.records).forEach((d) => pendingDates.add(d));
   }
 
   function exportStatsCsv(mode, year, month) {
@@ -754,6 +1110,7 @@ window.GoodDeedsStore = (() => {
   }
 
   return {
+    APP_VERSION,
     WEEKDAYS_ZH,
     MONTHS_ZH,
     getLocalDateStr,
@@ -761,18 +1118,23 @@ window.GoodDeedsStore = (() => {
     shiftDateStr,
     normalizeGasUrl,
     setSyncListener,
+    setRemoteMergeListener,
     getGasUrl,
+    getCloudGasVersion,
     getSettings,
     updateSettings,
     getDeeds,
+    getArchivedDeeds,
     getDeedById,
     addDeed,
     updateDeed,
     moveDeed,
-    deleteDeed,
+    archiveDeed,
+    restoreDeed,
+    countDeedUsageDays,
+    deleteDeedPermanently,
     getDayRecord,
     isEntryDone,
-    formatEntryForDisplay,
     setEntryValue,
     setJournal,
     getDayDoneCount,
@@ -783,6 +1145,8 @@ window.GoodDeedsStore = (() => {
     flushPendingSync,
     pushAllToCloud,
     pullFromCloud,
+    pullIfStale,
+    checkAppUpdate,
     generateMonthlySheet,
     generateAnnualSheet,
     exportBackupJson,
