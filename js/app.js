@@ -29,9 +29,6 @@
     mobileSyncPill: $('#mobileSyncPill'),
     desktopLayoutBtn: $('#desktopLayoutBtn'),
     desktopLayoutLabel: $('#desktopLayoutLabel'),
-    desktopThemeBtn: $('#desktopThemeBtn'),
-    desktopThemeLabel: $('#desktopThemeLabel'),
-    mobileThemeBtn: $('#mobileThemeBtn'),
     desktopVersionBadge: $('#desktopVersionBadge'),
     mobileVersionBadge: $('#mobileVersionBadge'),
     appUpdateBanner: $('#appUpdateBanner'),
@@ -54,6 +51,7 @@
     dailyJournalInput: $('#dailyJournalInput'),
     journalSaveStatus: $('#journalSaveStatus'),
     journalCharCount: $('#journalCharCount'),
+    copyJournalBtn: $('#copyJournalBtn'),
     manualSaveDayBtn: $('#manualSaveDayBtn'),
 
     // Stats view
@@ -147,11 +145,8 @@
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#161512' : '#F6F2E9');
 
-    els.desktopThemeLabel.textContent = theme === 'dark' ? '☀️ 日間' : '🌙 夜間';
-    els.mobileThemeBtn.textContent = theme === 'dark' ? '☀️' : '🌙';
-
     const layoutLabels = { auto: '介面：自動', desktop: '介面：網站版', mobile: '介面：手機版' };
-    els.desktopLayoutLabel.textContent = layoutLabels[layout];
+    if (els.desktopLayoutLabel) els.desktopLayoutLabel.textContent = layoutLabels[layout];
 
     $$('#layoutModeControl .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layoutOpt === layout);
@@ -770,15 +765,7 @@
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // 主題與介面切換
-    const toggleTheme = () => {
-      const next = Store.getSettings().theme === 'dark' ? 'light' : 'dark';
-      Store.updateSettings({ theme: next });
-      applyThemeAndLayout();
-    };
-    els.desktopThemeBtn.addEventListener('click', toggleTheme);
-    els.mobileThemeBtn.addEventListener('click', toggleTheme);
-
+    // 介面切換（配色主題改由設定頁面統一管理）
     els.desktopLayoutBtn.addEventListener('click', () => {
       const cur = Store.getSettings().layout || 'auto';
       const order = ['auto', 'desktop', 'mobile'];
@@ -956,6 +943,33 @@
       Store.setJournal(ui.selectedDate, val);
       els.journalCharCount.textContent = `${val.length} 字`;
       els.journalSaveStatus.textContent = '已自動儲存';
+    });
+
+    els.copyJournalBtn.addEventListener('click', async () => {
+      const text = els.dailyJournalInput.value;
+      if (!text.trim()) {
+        showToast('目前尚未輸入筆記內容');
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          els.dailyJournalInput.select();
+          document.execCommand('copy');
+          window.getSelection?.()?.removeAllRanges?.();
+        }
+        showToast('已複製隨喜筆記 ✓', 'success', 2000);
+      } catch (_) {
+        try {
+          els.dailyJournalInput.select();
+          document.execCommand('copy');
+          window.getSelection?.()?.removeAllRanges?.();
+          showToast('已複製隨喜筆記 ✓', 'success', 2000);
+        } catch (err) {
+          showToast('複製失敗，請長按文字手動複製', 'error');
+        }
+      }
     });
 
     els.manualSaveDayBtn.addEventListener('click', async () => {
@@ -1373,8 +1387,8 @@
 
     els.pushAllCloudBtn.addEventListener('click', async () => {
       const res = await Store.pushAllToCloud();
-      if (res.ok) showToast('已將全部善行設定與歷史紀錄推送至 Google Sheet', 'success');
-      else showToast(`推送失敗：${res.error}`, 'error');
+      if (res.ok) showToast('已將全部善行設定與紀錄上傳至 Google Sheet', 'success');
+      else showToast(`上傳失敗：${res.error}`, 'error');
     });
 
     // 備份與還原

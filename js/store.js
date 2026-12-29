@@ -2,7 +2,7 @@
  * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
-  const APP_VERSION = 'v1.3.1';
+  const APP_VERSION = 'v1.3.2';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const PENDING_KEY = 'good_deeds_pending_patches_v1';
   const SYNC_DEBOUNCE_MS = 1600;
@@ -887,7 +887,7 @@ window.GoodDeedsStore = (() => {
   async function pushAllToCloud() {
     const url = getGasUrl();
     if (!url) return { ok: false, error: '請先設定 GAS ID' };
-    emitSync('syncing', '安全全量推送中…');
+    emitSync('syncing', '上傳全部紀錄中…');
     try {
       const allDates = Object.keys(state.records);
       const recordsPayload = allDates.map((dateStr) => {

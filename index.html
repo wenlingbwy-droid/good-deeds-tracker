@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/style.css?v=1.3.1">
+  <link rel="stylesheet" href="./css/style.css?v=1.3.2">
 </head>
 <body data-theme="light" data-layout="auto">
   <div class="app-shell">
@@ -23,7 +23,7 @@
       <div class="sidebar-brand">
         <div class="brand-seal" aria-hidden="true">善</div>
         <div class="brand-text">
-          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.3.1</span></h1>
+          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.3.2</span></h1>
           <p class="brand-sub">每日隨喜打卡・雲端報表</p>
         </div>
       </div>
@@ -68,12 +68,9 @@
           <span class="sync-dot offline"></span>
           <span class="sync-text">離線本機</span>
         </button>
-        <div class="sidebar-tools">
+        <div class="sidebar-tools single">
           <button type="button" class="tool-chip" id="desktopLayoutBtn" title="切換網站／手機介面">
             <span id="desktopLayoutLabel">網站版</span>
-          </button>
-          <button type="button" class="tool-chip" id="desktopThemeBtn" title="切換日夜間主題">
-            <span id="desktopThemeLabel">🌙 夜間</span>
           </button>
         </div>
       </div>
@@ -84,7 +81,7 @@
       <div class="mobile-brand">
         <div class="brand-seal sm" aria-hidden="true">善</div>
         <div>
-          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.3.1</span></span>
+          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.3.2</span></span>
           <span class="mobile-brand-sub" id="mobileHeaderSub">每日打卡</span>
         </div>
       </div>
@@ -93,7 +90,6 @@
           <span class="sync-dot offline"></span>
           <span class="sync-text">本機</span>
         </button>
-        <button type="button" class="icon-btn" id="mobileThemeBtn" aria-label="切換日夜間主題" title="切換主題">🌙</button>
       </div>
     </header>
 
@@ -158,7 +154,10 @@
           ></textarea>
           <div class="journal-footer">
             <span class="journal-char-count" id="journalCharCount">0 字</span>
-            <button type="button" class="btn btn-primary btn-sm" id="manualSaveDayBtn">儲存並同步</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-outline btn-sm" id="copyJournalBtn">複製文字</button>
+              <button type="button" class="btn btn-primary btn-sm" id="manualSaveDayBtn">儲存並同步</button>
+            </div>
           </div>
         </div>
       </section>
@@ -285,7 +284,7 @@
               <div class="btn-row">
                 <button type="button" class="btn btn-primary" id="saveGasBtn">儲存並測試連線</button>
                 <button type="button" class="btn btn-outline" id="pullCloudBtn">從雲端載入</button>
-                <button type="button" class="btn btn-outline" id="pushAllCloudBtn">全量推送至雲端</button>
+                <button type="button" class="btn btn-outline" id="pushAllCloudBtn">上傳全部紀錄</button>
               </div>
 
               <div class="cloud-status-box" id="cloudStatusBox">
@@ -357,7 +356,7 @@ Content-Type: text/plain;charset=utf-8
               <div class="version-info-box">
                 <div class="version-info-row">
                   <span>網站前端版本</span>
-                  <strong id="settingsAppVersion">v1.3.1</strong>
+                  <strong id="settingsAppVersion">v1.3.2</strong>
                 </div>
                 <div class="version-info-row">
                   <span>GAS 後端版本</span>
@@ -482,7 +481,7 @@ Content-Type: text/plain;charset=utf-8
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./js/store.js?v=1.3.1"></script>
-  <script src="./js/app.js?v=1.3.1"></script>
+  <script src="./js/store.js?v=1.3.2"></script>
+  <script src="./js/app.js?v=1.3.2"></script>
 </body>
 </html>

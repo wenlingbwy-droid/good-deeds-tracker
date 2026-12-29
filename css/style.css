@@ -423,6 +423,10 @@ body[data-layout="mobile"] .mobile-bottom-nav {
   gap: 8px;
 }
 
+.sidebar-tools.single {
+  grid-template-columns: 1fr;
+}
+
 .tool-chip {
   padding: 7px 10px;
   border-radius: var(--radius-sm);
