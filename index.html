@@ -298,6 +298,25 @@
                   <li>複製畫面顯示的「<strong>部署作業 ID</strong>」（或整串 <code>/exec</code> 網址）貼到上方欄位，按「儲存並測試連線」即可！</li>
                 </ol>
               </details>
+
+              <details class="gas-guide-details">
+                <summary>跨模組自動打卡 API（供背書等其他系統連動呼叫）</summary>
+                <div class="gas-guide-steps" style="padding-left:0;list-style:none;">
+                  <p style="margin:6px 0;">其他系統（例如背書打卡模組）只需對同一個 GAS 網址送出 <code>POST</code>（<code>action: "external_checkin"</code>）或 <code>GET</code>，即可自動幫對應的善行打卡：</p>
+                  <pre style="margin:8px 0;padding:10px;border-radius:8px;background:var(--bg-subtle);overflow-x:auto;font-size:11.5px;line-height:1.5;">POST &lt;您的 GAS /exec 網址&gt;
+Content-Type: text/plain;charset=utf-8
+
+{
+  "action": "external_checkin",
+  "source": "recite-tracker",
+  "date": "2026-12-29",
+  "deed_name": "背書",
+  "value": "廣論 3-1",
+  "merge_mode": "append"
+}</pre>
+                  <p style="margin:4px 0;font-size:12px;">支援以 <code>deed_name</code>（如「背書」）或 <code>deed_id</code> 指定項目，也支援 <code>items</code> 陣列一次打多項與重複防呆去重；完整範例請見專案 <code>README.md</code>。</p>
+                </div>
+              </details>
             </div>
 
             <div class="panel-card">
@@ -337,7 +356,6 @@
                   匯入 JSON 還原
                   <input type="file" id="importJsonInput" accept="application/json" class="hidden">
                 </label>
-                <button type="button" class="btn btn-ghost-danger btn-sm" id="resetDefaultDeedsBtn">恢復預設善行清單</button>
               </div>
             </div>
           </div>

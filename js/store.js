@@ -5,29 +5,6 @@ window.GoodDeedsStore = (() => {
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const SYNC_DEBOUNCE_MS = 1800;
 
-  const DEFAULT_DEEDS = [
-    { id: 'deed_morning', name: '晨起緣念', category: '定課', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 1 },
-    { id: 'deed_heart_sutra', name: '心經', category: '定課', mode: 'count', unit: '遍', quickSteps: [1, 3, 7], placeholder: '', active: true, sortOrder: 2 },
-    { id: 'deed_quanguang', name: '全廣', category: '聽聞', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 3 },
-    { id: 'deed_guanglun', name: '廣論', category: '聽聞', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 4 },
-    { id: 'deed_beilan', name: '備覽', category: '聽聞', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 5 },
-    { id: 'deed_zhiguan', name: '止觀', category: '聽聞', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 6 },
-    { id: 'deed_prajna', name: '般若經', category: '修行善行', mode: 'text', unit: '', quickSteps: [], placeholder: '例：卷438', active: true, sortOrder: 7 },
-    { id: 'deed_mijim', name: '密集嘛', category: '修行善行', mode: 'count', unit: '遍', quickSteps: [7, 21, 108], placeholder: '', active: true, sortOrder: 8 },
-    { id: 'deed_recite', name: '背書', category: '修行善行', mode: 'text', unit: '', quickSteps: [], placeholder: '例：3-1', active: true, sortOrder: 9 },
-    { id: 'deed_prostrate', name: '拜佛', category: '修行善行', mode: 'count', unit: '拜', quickSteps: [10, 50, 100], placeholder: '', active: true, sortOrder: 10 },
-    { id: 'deed_35buddhas', name: '誦35佛', category: '修行善行', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 11 },
-    { id: 'deed_faith', name: '修信念恩', category: '修行善行', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 12 },
-    { id: 'deed_gratitude', name: '觀功念恩', category: '修行善行', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 13 },
-    { id: 'deed_praise', name: '讚頌', category: '修行善行', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 14 },
-    { id: 'deed_lamp', name: '供燈', category: '修行善行', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 15 },
-    { id: 'deed_reading', name: '閱讀', category: '生活管理', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 16 },
-    { id: 'deed_english', name: '英文', category: '生活管理', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 17 },
-    { id: 'deed_chores', name: '整理家務', category: '生活管理', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 18 },
-    { id: 'deed_read_aloud', name: '朗讀', category: '生活管理', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 19 },
-    { id: 'deed_planning', name: '學習規劃', category: '生活管理', mode: 'boolean', unit: '', quickSteps: [], placeholder: '', active: true, sortOrder: 20 }
-  ];
-
   const WEEKDAYS_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
   const MONTHS_ZH = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
 
@@ -69,7 +46,7 @@ window.GoodDeedsStore = (() => {
   function createDefaultState() {
     return {
       version: 1,
-      deeds: DEFAULT_DEEDS.map((d) => ({ ...d, quickSteps: [...d.quickSteps] })),
+      deeds: [], // 初始為空白，由使用者自行新增或透過 GAS ID 從 Google Sheet 同步載入
       records: {}, // 'YYYY-MM-DD' -> { entries: { [deedId]: true | number | string }, journal: string, updatedAt: string }
       settings: {
         gasId: '',
@@ -88,7 +65,7 @@ window.GoodDeedsStore = (() => {
       return {
         ...base,
         ...parsed,
-        deeds: Array.isArray(parsed.deeds) && parsed.deeds.length > 0 ? parsed.deeds : base.deeds,
+        deeds: Array.isArray(parsed.deeds) ? parsed.deeds : [],
         records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
         settings: { ...base.settings, ...(parsed.settings || {}) }
       };
@@ -220,12 +197,6 @@ window.GoodDeedsStore = (() => {
   function deleteDeed(id) {
     state.deeds = state.deeds.filter((d) => d.id !== id);
     normalizeOrder();
-    saveLocal();
-    markDeedsDirty();
-  }
-
-  function resetDefaultDeeds() {
-    state.deeds = DEFAULT_DEEDS.map((d) => ({ ...d, quickSteps: [...d.quickSteps] }));
     saveLocal();
     markDeedsDirty();
   }
@@ -799,7 +770,6 @@ window.GoodDeedsStore = (() => {
     updateDeed,
     moveDeed,
     deleteDeed,
-    resetDefaultDeeds,
     getDayRecord,
     isEntryDone,
     formatEntryForDisplay,

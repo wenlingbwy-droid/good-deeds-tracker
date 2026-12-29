@@ -85,7 +85,6 @@
     cloudStatusText: $('#cloudStatusText'),
     exportJsonBtn: $('#exportJsonBtn'),
     importJsonInput: $('#importJsonInput'),
-    resetDefaultDeedsBtn: $('#resetDefaultDeedsBtn'),
 
     // Modal
     deedModalBackdrop: $('#deedModalBackdrop'),
@@ -261,7 +260,15 @@
       : activeDeeds.filter((d) => (d.category || '其他善行') === ui.selectedCategory);
 
     if (filteredDeeds.length === 0) {
-      els.deedsCheckinContainer.innerHTML = '<div class="panel-card empty-state">目前沒有啟用的固定善行，請至「善行與設定」新增項目。</div>';
+      els.deedsCheckinContainer.innerHTML = `
+        <div class="panel-card empty-state">
+          <p style="margin:0 0 12px;">目前尚未設定任何固定善行。<br>您可以手動新增善行，或輸入 GAS ID 從 Google Sheet 同步載入您的個人善行清單。</p>
+          <div class="btn-row" style="justify-content:center;">
+            <button type="button" class="btn btn-primary btn-sm" data-empty-act="add-deed">＋ 新增固定善行</button>
+            <button type="button" class="btn btn-outline btn-sm" data-empty-act="go-gas">前往設定 GAS ID</button>
+          </div>
+        </div>
+      `;
     } else {
       const groups = new Map();
       filteredDeeds.forEach((d) => {
@@ -628,7 +635,7 @@
     const modeName = { boolean: '有做／沒做', count: '做了幾次', text: '文字（有資料即有做）' };
 
     if (deeds.length === 0) {
-      els.settingsDeedsList.innerHTML = '<div class="empty-state">尚未設定任何固定善行，請點右上角「＋ 新增善行」。</div>';
+      els.settingsDeedsList.innerHTML = '<div class="empty-state">尚未設定任何固定善行。<br>請點右上角「＋ 新增善行」自行建立，或於右側貼入 GAS ID 從 Google Sheet 載入既有的善行設定。</div>';
     } else {
       els.settingsDeedsList.innerHTML = deeds
         .map((d, idx) => `
@@ -788,6 +795,17 @@
 
     // 善行打卡操作（事件委派）
     els.deedsCheckinContainer.addEventListener('click', (e) => {
+      const emptyBtn = e.target.closest('[data-empty-act]');
+      if (emptyBtn) {
+        if (emptyBtn.dataset.emptyAct === 'add-deed') {
+          openDeedModal(null);
+        } else if (emptyBtn.dataset.emptyAct === 'go-gas') {
+          switchTab('settings');
+          setTimeout(() => els.gasIdInput.focus(), 80);
+        }
+        return;
+      }
+
       const card = e.target.closest('.deed-card');
       if (!card) return;
       const deedId = card.dataset.deedId;
@@ -1046,7 +1064,8 @@
       }
 
       closeDeedModal();
-      renderSettingsView();
+      if (ui.activeTab === 'checkin') renderCheckinView();
+      else renderSettingsView();
       updateSidebarSummary();
     });
 
@@ -1156,15 +1175,6 @@
         e.target.value = '';
       };
       reader.readAsText(file);
-    });
-
-    els.resetDefaultDeedsBtn.addEventListener('click', () => {
-      if (confirm('確定要將固定善行清單恢復為預設 20 項（參考 2021 善行記錄範本）嗎？')) {
-        Store.resetDefaultDeeds();
-        renderSettingsView();
-        updateSidebarSummary();
-        showToast('已恢復預設固定善行清單', 'success');
-      }
     });
   }
 
