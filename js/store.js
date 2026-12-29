@@ -2,7 +2,7 @@
  * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
-  const APP_VERSION = 'v1.2.0';
+  const APP_VERSION = 'v1.2.1';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const PENDING_KEY = 'good_deeds_pending_patches_v1';
   const SYNC_DEBOUNCE_MS = 1600;
@@ -179,6 +179,23 @@ window.GoodDeedsStore = (() => {
     return [...state.deeds]
       .filter((d) => Boolean(d.archived))
       .sort((a, b) => String(b.archivedAt || '').localeCompare(String(a.archivedAt || '')));
+  }
+
+  /**
+   * 動態取得所有已設定的善行分類（來自 Google Sheet / 本機善行，不寫死）
+   */
+  function getCategories({ includeArchived = false } = {}) {
+    const list = getDeeds({ onlyActive: false, includeArchived });
+    const seen = new Set();
+    const categories = [];
+    list.forEach((d) => {
+      const c = String(d.category || '').trim();
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        categories.push(c);
+      }
+    });
+    return categories;
   }
 
   function getDeedById(id) {
@@ -1125,6 +1142,7 @@ window.GoodDeedsStore = (() => {
     updateSettings,
     getDeeds,
     getArchivedDeeds,
+    getCategories,
     getDeedById,
     addDeed,
     updateDeed,

@@ -96,11 +96,19 @@ html, body {
   font-size: 15px;
   line-height: 1.5;
   min-height: 100%;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
 }
 
 button, input, textarea, select {
   font-family: inherit;
   color: inherit;
+  touch-action: manipulation;
+}
+
+/* 防止 iOS Safari 點擊輸入框／下拉選單時自動放大畫面（必須 >= 16px） */
+input, textarea, select {
+  font-size: 16px;
 }
 
 button {
@@ -956,7 +964,7 @@ body[data-layout="desktop"] .deeds-grid {
   border-radius: 10px;
   border: 1.5px solid var(--border-strong);
   background: var(--surface-elevated);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .text-deed-input:focus,
@@ -1033,7 +1041,7 @@ body[data-layout="desktop"] .deeds-grid {
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--border);
   background: var(--bg);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.7;
   resize: vertical;
 }
@@ -1109,7 +1117,7 @@ body[data-layout="desktop"] .deeds-grid {
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   background: var(--surface-elevated);
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -1517,7 +1525,28 @@ body[data-layout="desktop"] .settings-grid {
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--border-strong);
   background: var(--surface-elevated);
-  font-size: 14px;
+  font-size: 16px;
+}
+
+.form-select {
+  appearance: auto;
+  -webkit-appearance: menulist;
+  cursor: pointer;
+}
+
+/* 手機介面隱藏寬版報表預覽表格，僅於網站介面顯示 */
+.desktop-only-panel {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  body:not([data-layout="mobile"]) .desktop-only-panel {
+    display: block;
+  }
+}
+
+body[data-layout="desktop"] .desktop-only-panel {
+  display: block;
 }
 
 .form-help {

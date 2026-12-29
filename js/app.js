@@ -106,7 +106,8 @@
     deedForm: $('#deedForm'),
     deedEditId: $('#deedEditId'),
     deedNameInput: $('#deedNameInput'),
-    deedCategoryInput: $('#deedCategoryInput'),
+    deedCategorySelect: $('#deedCategorySelect'),
+    deedNewCategoryInput: $('#deedNewCategoryInput'),
     deedCountOptions: $('#deedCountOptions'),
     deedUnitInput: $('#deedUnitInput'),
     deedQuickStepsInput: $('#deedQuickStepsInput'),
@@ -427,10 +428,10 @@
     });
 
     if (ui.statsMode === 'month') {
-      els.generateSheetBtnLabel.textContent = `產生 ${ui.statsYear}年${ui.statsMonth}月 Google Sheet 表格`;
+      els.generateSheetBtnLabel.textContent = '產生月表格';
       renderMonthlyStats();
     } else {
-      els.generateSheetBtnLabel.textContent = `產生 ${ui.statsYear}年度 Google Sheet 表格`;
+      els.generateSheetBtnLabel.textContent = '產生年表格';
       renderAnnualStats();
     }
   }
@@ -738,6 +739,24 @@
     els.deedTextOptions.classList.toggle('hidden', mode !== 'text');
   }
 
+  function populateCategorySelect(selectedCategory = '') {
+    const cats = Store.getCategories({ includeArchived: false });
+    const current = String(selectedCategory || '').trim();
+    if (current && !cats.includes(current)) {
+      cats.push(current);
+    }
+
+    els.deedCategorySelect.innerHTML = [
+      '<option value="">（不分類）</option>',
+      ...cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`),
+      '<option value="__new__">＋ 新增分類…</option>'
+    ].join('');
+
+    els.deedCategorySelect.value = current || '';
+    els.deedNewCategoryInput.value = '';
+    els.deedNewCategoryInput.classList.add('hidden');
+  }
+
   function openDeedModal(deedId = null) {
     els.deedForm.reset();
     if (deedId) {
@@ -746,7 +765,7 @@
       els.deedModalTitle.textContent = '編輯固定善行';
       els.deedEditId.value = deed.id;
       els.deedNameInput.value = deed.name;
-      els.deedCategoryInput.value = deed.category || '';
+      populateCategorySelect(deed.category || '');
       const radio = document.querySelector(`input[name="deedMode"][value="${deed.mode}"]`);
       if (radio) radio.checked = true;
       els.deedUnitInput.value = deed.unit || '';
@@ -755,6 +774,7 @@
     } else {
       els.deedModalTitle.textContent = '新增固定善行';
       els.deedEditId.value = '';
+      populateCategorySelect('');
       // 新增善行預設為「有做／沒做」(boolean)
       const defaultRadio = document.querySelector('input[name="deedMode"][value="boolean"]');
       if (defaultRadio) defaultRadio.checked = true;
@@ -1091,10 +1111,24 @@
       r.addEventListener('change', updateModalModeVisibility);
     });
 
+    els.deedCategorySelect.addEventListener('change', () => {
+      const isNew = els.deedCategorySelect.value === '__new__';
+      els.deedNewCategoryInput.classList.toggle('hidden', !isNew);
+      if (isNew) {
+        els.deedNewCategoryInput.value = '';
+        setTimeout(() => els.deedNewCategoryInput.focus(), 30);
+      }
+    });
+
     els.deedForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const name = els.deedNameInput.value.trim();
       if (!name) return;
+
+      const selectedCat = els.deedCategorySelect.value;
+      const category = selectedCat === '__new__'
+        ? els.deedNewCategoryInput.value.trim()
+        : selectedCat.trim();
 
       const mode = document.querySelector('input[name="deedMode"]:checked')?.value || 'boolean';
       const quickSteps = els.deedQuickStepsInput.value
@@ -1104,7 +1138,7 @@
 
       const payload = {
         name,
-        category: els.deedCategoryInput.value.trim(),
+        category,
         mode,
         unit: els.deedUnitInput.value.trim(),
         quickSteps,

@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#F6F2E9">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/style.css?v=1.2.0">
+  <link rel="stylesheet" href="./css/style.css?v=1.2.1">
 </head>
 <body data-theme="light" data-layout="auto">
   <div class="app-shell">
@@ -23,7 +23,7 @@
       <div class="sidebar-brand">
         <div class="brand-seal" aria-hidden="true">善</div>
         <div class="brand-text">
-          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.2.0</span></h1>
+          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.2.1</span></h1>
           <p class="brand-sub">每日隨喜打卡・雲端報表</p>
         </div>
       </div>
@@ -84,7 +84,7 @@
       <div class="mobile-brand">
         <div class="brand-seal sm" aria-hidden="true">善</div>
         <div>
-          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.2.0</span></span>
+          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.2.1</span></span>
           <span class="mobile-brand-sub" id="mobileHeaderSub">每日打卡</span>
         </div>
       </div>
@@ -182,9 +182,9 @@
 
           <div class="stats-actions">
             <button type="button" class="btn btn-outline btn-sm" id="exportCsvBtn">下載 CSV</button>
-            <button type="button" class="btn btn-accent" id="generateSheetBtn">
+            <button type="button" class="btn btn-accent btn-sm" id="generateSheetBtn">
               <span class="btn-icon" aria-hidden="true">📊</span>
-              <span id="generateSheetBtnLabel">產生本月 Google Sheet 表格</span>
+              <span id="generateSheetBtnLabel">產生月表格</span>
             </button>
           </div>
         </div>
@@ -211,12 +211,12 @@
           </div>
         </div>
 
-        <!-- 報表預覽表格（完全對應 Google Sheet 結構） -->
-        <div class="panel-card">
+        <!-- 報表預覽表格（僅網站版顯示，對應 Google Sheet 結構） -->
+        <div class="panel-card desktop-only-panel" id="statsPreviewCard">
           <div class="panel-header">
             <div>
               <h2 class="panel-title" id="statsTableTitle">月報表預覽（對應 Google Sheet 格式）</h2>
-              <p class="panel-desc" id="statsTableDesc">橘底為週末，藍色為日期統計與各項總和，按上方「產生表格」即可一鍵寫入 Google Sheet。</p>
+              <p class="panel-desc" id="statsTableDesc">橘底為週末，藍色為日期統計與各項總和，按上方「產生月表格」即可一鍵寫入 Google Sheet。</p>
             </div>
           </div>
           <div class="sheet-table-wrap">
@@ -368,7 +368,7 @@ Content-Type: text/plain;charset=utf-8
               <div class="version-info-box">
                 <div class="version-info-row">
                   <span>網站前端版本</span>
-                  <strong id="settingsAppVersion">v1.2.0</strong>
+                  <strong id="settingsAppVersion">v1.2.1</strong>
                 </div>
                 <div class="version-info-row">
                   <span>GAS 後端版本</span>
@@ -422,14 +422,19 @@ Content-Type: text/plain;charset=utf-8
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="deedCategoryInput">分類（用於打卡分組與試算表大標題）</label>
-          <input type="text" id="deedCategoryInput" class="form-input" list="categorySuggestions" placeholder="例如：定課、聽聞、修行善行、生活管理（可留空）" maxlength="20">
-          <datalist id="categorySuggestions">
-            <option value="定課"></option>
-            <option value="聽聞"></option>
-            <option value="修行善行"></option>
-            <option value="生活管理"></option>
-          </datalist>
+          <label class="form-label" for="deedCategorySelect">分類（讀取目前試算表類別，或直接新增）</label>
+          <select id="deedCategorySelect" class="form-input form-select">
+            <option value="">（不分類）</option>
+            <option value="__new__">＋ 新增分類…</option>
+          </select>
+          <input
+            type="text"
+            id="deedNewCategoryInput"
+            class="form-input hidden"
+            style="margin-top:8px;"
+            placeholder="請輸入新分類名稱（例：定課、聽聞、運動）"
+            maxlength="20"
+          >
         </div>
 
         <div class="form-group">
@@ -488,7 +493,7 @@ Content-Type: text/plain;charset=utf-8
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./js/store.js?v=1.2.0"></script>
-  <script src="./js/app.js?v=1.2.0"></script>
+  <script src="./js/store.js?v=1.2.1"></script>
+  <script src="./js/app.js?v=1.2.1"></script>
 </body>
 </html>
