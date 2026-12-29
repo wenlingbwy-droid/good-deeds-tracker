@@ -74,9 +74,6 @@
     statsTableTitle: $('#statsTableTitle'),
     statsTableDesc: $('#statsTableDesc'),
     statsPreviewTable: $('#statsPreviewTable'),
-    monthlyJournalReviewCard: $('#monthlyJournalReviewCard'),
-    monthlyJournalCount: $('#monthlyJournalCount'),
-    monthlyJournalList: $('#monthlyJournalList'),
 
     // Settings view
     openAddDeedBtn: $('#openAddDeedBtn'),
@@ -188,7 +185,7 @@
       } else if (gVer) {
         els.settingsGasVersion.textContent = `v${gVer}`;
         const numVer = parseFloat(gVer);
-        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.2);
+        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.3);
       } else {
         els.settingsGasVersion.textContent = '尚未偵測（請測試連線）';
         els.gasVersionWarn.classList.add('hidden');
@@ -438,7 +435,6 @@
 
   function renderMonthlyStats() {
     const stats = Store.computeMonthlyStats(ui.statsYear, ui.statsMonth);
-    els.monthlyJournalReviewCard.classList.remove('hidden');
 
     // KPI Cards
     els.statsKpiGrid.innerHTML = `
@@ -499,11 +495,10 @@
         .join('');
     }
 
-    // Monthly Sheet Preview Table (mirrors reference Google Sheet '7')
+    // Monthly Sheet Preview Table (純善行報表，不含筆記欄)
     els.statsTableTitle.textContent = `${stats.year}年${stats.month}月 報表預覽（對應 Google Sheet 格式）`;
-    els.statsTableDesc.textContent = '第1列為分類群組、第2列為善行項目、第3列為各項總和；週末以柔橘底標示，最右欄附心情筆記。';
+    els.statsTableDesc.textContent = '第1列為分類群組、第2列為善行項目、第3列為各項總和；週末以柔橘底標示。';
 
-    // Build contiguous category spans for Row 1
     const catSpans = [];
     stats.deeds.forEach((d) => {
       const cat = d.category || '';
@@ -521,7 +516,6 @@
         <th class="hdr-blue"></th>
         <th class="hdr-blue"></th>
         ${catSpans.map((c) => `<th class="hdr-blue" colspan="${c.span}">${escapeHtml(c.cat)}</th>`).join('')}
-        <th class="hdr-blue">筆記</th>
       </tr>
     `;
 
@@ -531,7 +525,6 @@
         <th class="hdr-blue">星期</th>
         <th class="hdr-blue">當日</th>
         ${stats.deeds.map((d) => `<th class="hdr-blue">${escapeHtml(d.name)}</th>`).join('')}
-        <th class="hdr-blue">心情／善行筆記</th>
       </tr>
     `;
 
@@ -541,7 +534,6 @@
         <td></td>
         <td>總和</td>
         ${stats.deedStats.map((ds) => `<td>${ds.totalValue}</td>`).join('')}
-        <td>${stats.journals.length} 篇</td>
       </tr>
     `;
 
@@ -552,32 +544,15 @@
           <td>${escapeHtml(d.weekday)}</td>
           <td class="${d.isWeekend ? '' : 'col-daily-total'}">${d.doneCount}</td>
           ${stats.deeds.map((deed) => `<td>${escapeHtml(d.values[deed.id] ?? '')}</td>`).join('')}
-          <td class="col-journal">${escapeHtml(d.journal)}</td>
         </tr>
       `)
       .join('');
 
     els.statsPreviewTable.innerHTML = `<thead>${row1}${row2}</thead><tbody>${row3}${dayRows}</tbody>`;
-
-    // Monthly Journals List
-    els.monthlyJournalCount.textContent = `${stats.journals.length} 篇`;
-    if (stats.journals.length === 0) {
-      els.monthlyJournalList.innerHTML = '<div class="empty-state">本月尚未填寫心情或善行筆記。</div>';
-    } else {
-      els.monthlyJournalList.innerHTML = stats.journals
-        .map((j) => `
-          <div class="journal-review-item">
-            <div class="journal-review-date">${escapeHtml(j.label)}</div>
-            <p class="journal-review-text">${escapeHtml(j.text)}</p>
-          </div>
-        `)
-        .join('');
-    }
   }
 
   function renderAnnualStats() {
     const stats = Store.computeAnnualStats(ui.statsYear);
-    els.monthlyJournalReviewCard.classList.add('hidden');
 
     els.statsKpiGrid.innerHTML = `
       <div class="kpi-card">
@@ -667,8 +642,9 @@
       els.settingsDeedsList.innerHTML = '<div class="empty-state">尚未設定任何固定善行。<br>請點右上角「＋ 新增善行」自行建立，或於右側貼入 GAS ID 從 Google Sheet 載入既有的善行設定。</div>';
     } else {
       els.settingsDeedsList.innerHTML = deeds
-        .map((d, idx) => `
+        .map((d) => `
           <div class="setting-deed-row ${d.active === false ? 'inactive' : ''}" data-setting-deed-id="${escapeHtml(d.id)}">
+            <span class="drag-handle" aria-label="按住拖曳排序" title="按住拖曳調整順序">⠿</span>
             <div class="setting-deed-info">
               <div class="setting-deed-title">
                 <span>${escapeHtml(d.name)}</span>
@@ -678,8 +654,6 @@
               </div>
             </div>
             <div class="setting-deed-actions">
-              <button type="button" class="mini-action-btn" data-act="up" title="上移" ${idx === 0 ? 'disabled' : ''}>↑</button>
-              <button type="button" class="mini-action-btn" data-act="down" title="下移" ${idx === deeds.length - 1 ? 'disabled' : ''}>↓</button>
               <button type="button" class="mini-action-btn" data-act="toggle">${d.active === false ? '啟用' : '暫停'}</button>
               <button type="button" class="mini-action-btn" data-act="edit">編輯</button>
               <button type="button" class="mini-action-btn danger" data-act="archive" title="移出打卡清單，並完整保留歷史紀錄對應">封存</button>
@@ -1209,6 +1183,79 @@
     };
     els.settingsDeedsList.addEventListener('click', handleSettingsDeedAction);
     els.archivedDeedsList.addEventListener('click', handleSettingsDeedAction);
+
+    // 拖曳排序（Pointer Events：同時支援電腦滑鼠與手機觸控拖曳）
+    let dragState = null;
+    els.settingsDeedsList.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.drag-handle');
+      if (!handle) return;
+      const row = handle.closest('.setting-deed-row');
+      if (!row) return;
+      e.preventDefault();
+
+      handle.setPointerCapture(e.pointerId);
+      row.classList.add('dragging');
+      const initialOrder = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
+        .map((r) => r.dataset.settingDeedId);
+
+      dragState = {
+        pointerId: e.pointerId,
+        row,
+        handle,
+        initialOrder
+      };
+    });
+
+    els.settingsDeedsList.addEventListener('pointermove', (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      e.preventDefault();
+      const pointerY = e.clientY;
+      const siblings = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
+        .filter((r) => r !== dragState.row);
+
+      let inserted = false;
+      for (const sib of siblings) {
+        const rect = sib.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        if (pointerY < midY) {
+          if (dragState.row.nextElementSibling !== sib) {
+            els.settingsDeedsList.insertBefore(dragState.row, sib);
+          }
+          inserted = true;
+          break;
+        }
+      }
+      if (!inserted && els.settingsDeedsList.lastElementChild !== dragState.row) {
+        els.settingsDeedsList.appendChild(dragState.row);
+      }
+
+      // 拖到視窗上下邊緣時自動捲動畫面
+      const edgeThreshold = 70;
+      if (pointerY < edgeThreshold) window.scrollBy(0, -10);
+      else if (pointerY > window.innerHeight - edgeThreshold) window.scrollBy(0, 10);
+    });
+
+    const finishDrag = (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const { row, handle, initialOrder } = dragState;
+      dragState = null;
+      row.classList.remove('dragging');
+      try {
+        if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+      } catch (_) {}
+
+      const newOrder = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
+        .map((r) => r.dataset.settingDeedId);
+
+      if (JSON.stringify(newOrder) !== JSON.stringify(initialOrder)) {
+        Store.reorderDeeds(newOrder);
+        if (navigator.vibrate) navigator.vibrate(10);
+        showToast('已更新善行排序', 'success', 1600);
+      }
+    };
+
+    els.settingsDeedsList.addEventListener('pointerup', finishDrag);
+    els.settingsDeedsList.addEventListener('pointercancel', finishDrag);
 
     // 版本更新與強制重整（預防讀取舊快取）
     const hardReloadFresh = () => {

@@ -2,7 +2,7 @@
  * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
-  const APP_VERSION = 'v1.2.1';
+  const APP_VERSION = 'v1.3.0';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const PENDING_KEY = 'good_deeds_pending_patches_v1';
   const SYNC_DEBOUNCE_MS = 1600;
@@ -269,6 +269,29 @@ window.GoodDeedsStore = (() => {
     const tmpOrder = visible[idx].sortOrder;
     visible[idx].sortOrder = visible[target].sortOrder;
     visible[target].sortOrder = tmpOrder;
+    normalizeOrder();
+    saveLocal();
+    markDeedsDirty();
+  }
+
+  /**
+   * 依拖曳後的新 ID 順序重新排列未封存善行
+   */
+  function reorderDeeds(orderedIds) {
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+    const orderMap = new Map();
+    orderedIds.forEach((id, idx) => {
+      orderMap.set(id, idx + 1);
+    });
+    let fallback = orderedIds.length + 1;
+    state.deeds.forEach((d) => {
+      if (orderMap.has(d.id)) {
+        d.sortOrder = orderMap.get(d.id);
+      } else {
+        d.sortOrder = fallback;
+        fallback += 1;
+      }
+    });
     normalizeOrder();
     saveLocal();
     markDeedsDirty();
@@ -1007,8 +1030,7 @@ window.GoodDeedsStore = (() => {
           shortDate: d.shortDate,
           weekday: d.weekday,
           isWeekend: d.isWeekend,
-          values: d.values,
-          journal: d.journal
+          values: d.values
         }))
       };
       const res = await fetch(url, {
@@ -1099,15 +1121,14 @@ window.GoodDeedsStore = (() => {
     const rows = [];
     if (mode === 'month') {
       const stats = computeMonthlyStats(year, month);
-      rows.push(['日期', '星期', '當日完成項數', ...stats.deeds.map((d) => d.name), '心情／善行筆記']);
-      rows.push(['', '', '總和', ...stats.deedStats.map((ds) => ds.totalValue), '']);
+      rows.push(['日期', '星期', '當日完成項數', ...stats.deeds.map((d) => d.name)]);
+      rows.push(['', '', '總和', ...stats.deedStats.map((ds) => ds.totalValue)]);
       stats.days.forEach((d) => {
         rows.push([
           d.shortDate,
           d.weekday,
           d.doneCount,
-          ...stats.deeds.map((deed) => d.values[deed.id] ?? ''),
-          d.journal
+          ...stats.deeds.map((deed) => d.values[deed.id] ?? '')
         ]);
       });
     } else {
@@ -1147,6 +1168,7 @@ window.GoodDeedsStore = (() => {
     addDeed,
     updateDeed,
     moveDeed,
+    reorderDeeds,
     archiveDeed,
     restoreDeed,
     countDeedUsageDays,

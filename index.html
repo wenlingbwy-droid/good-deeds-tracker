@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/style.css?v=1.2.1">
+  <link rel="stylesheet" href="./css/style.css?v=1.3.0">
 </head>
 <body data-theme="light" data-layout="auto">
   <div class="app-shell">
@@ -23,7 +23,7 @@
       <div class="sidebar-brand">
         <div class="brand-seal" aria-hidden="true">善</div>
         <div class="brand-text">
-          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.2.1</span></h1>
+          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.3.0</span></h1>
           <p class="brand-sub">每日隨喜打卡・雲端報表</p>
         </div>
       </div>
@@ -84,7 +84,7 @@
       <div class="mobile-brand">
         <div class="brand-seal sm" aria-hidden="true">善</div>
         <div>
-          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.2.1</span></span>
+          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.3.0</span></span>
           <span class="mobile-brand-sub" id="mobileHeaderSub">每日打卡</span>
         </div>
       </div>
@@ -146,7 +146,7 @@
           <div class="journal-header">
             <div class="journal-title-group">
               <h2 class="journal-title">隨喜筆記・心情與善行紀錄</h2>
-              <p class="journal-subtitle">自由輸入今日的心情、感受、觀功念恩或額外做的善行</p>
+              <p class="journal-subtitle">自由輸入今日的心情、感受、觀功念恩或額外做的善行（獨立儲存於「心情筆記」工作表）</p>
             </div>
             <span class="journal-save-badge" id="journalSaveStatus">自動儲存</span>
           </div>
@@ -211,7 +211,7 @@
           </div>
         </div>
 
-        <!-- 報表預覽表格（僅網站版顯示，對應 Google Sheet 結構） -->
+        <!-- 報表預覽表格（僅網站版顯示，對應 Google Sheet 純善行報表結構） -->
         <div class="panel-card desktop-only-panel" id="statsPreviewCard">
           <div class="panel-header">
             <div>
@@ -225,17 +225,6 @@
             </table>
           </div>
         </div>
-
-        <!-- 月份心情／善行筆記回顧（僅月統計顯示） -->
-        <div class="panel-card" id="monthlyJournalReviewCard">
-          <div class="panel-header">
-            <h2 class="panel-title">本月心情與善行筆記回顧</h2>
-            <span class="panel-hint" id="monthlyJournalCount">0 篇</span>
-          </div>
-          <div class="journal-review-list" id="monthlyJournalList">
-            <!-- JS 動態產生 -->
-          </div>
-        </div>
       </section>
 
       <!-- ==================== VIEW 3: 設定頁面 ==================== -->
@@ -246,7 +235,7 @@
             <div class="panel-header">
               <div>
                 <h2 class="panel-title">固定善行設定</h2>
-                <p class="panel-desc">自由新增、編輯、排序或停用每日固定善行。新增善行預設為「有做／沒做」。</p>
+                <p class="panel-desc">自由新增、編輯、按住左側 ⠿ 拖曳排序或封存善行。新增善行預設為「有做／沒做」。</p>
               </div>
               <button type="button" class="btn btn-primary btn-sm" id="openAddDeedBtn">＋ 新增善行</button>
             </div>
@@ -368,13 +357,13 @@ Content-Type: text/plain;charset=utf-8
               <div class="version-info-box">
                 <div class="version-info-row">
                   <span>網站前端版本</span>
-                  <strong id="settingsAppVersion">v1.2.1</strong>
+                  <strong id="settingsAppVersion">v1.3.0</strong>
                 </div>
                 <div class="version-info-row">
                   <span>GAS 後端版本</span>
                   <strong id="settingsGasVersion">尚未連線</strong>
                 </div>
-                <p class="version-warn hidden" id="gasVersionWarn">⚠️ 您的 GAS 後端版本較舊，請更新試算表的 <code>Code.gs</code> 並重新部署「建立新版本」，即可啟用多裝置防覆蓋合併與歷史快照功能。</p>
+                <p class="version-warn hidden" id="gasVersionWarn">⚠️ 您的 GAS 後端版本較舊，請更新試算表的 <code>Code.gs</code> 並重新部署「建立新版本」，以啟用獨立「心情筆記」工作表與純淨報表功能。</p>
               </div>
               <div class="btn-row" style="margin-top:12px;">
                 <button type="button" class="btn btn-outline btn-sm" id="checkUpdateBtn">檢查更新／強制重整</button>
@@ -493,7 +482,7 @@ Content-Type: text/plain;charset=utf-8
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./js/store.js?v=1.2.1"></script>
-  <script src="./js/app.js?v=1.2.1"></script>
+  <script src="./js/store.js?v=1.3.0"></script>
+  <script src="./js/app.js?v=1.3.0"></script>
 </body>
 </html>

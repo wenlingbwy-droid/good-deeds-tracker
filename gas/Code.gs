@@ -1,15 +1,11 @@
 /**
- * 善行日誌・每日打卡與統計 — Google Apps Script 後端 API（v1.2）
+ * 善行日誌・每日打卡與統計 — Google Apps Script 後端 API（v1.3）
  *
- * 更新內容（v1.2）：
- * 1. 【多裝置防呆合併同步】`action: "sync"` 改採「欄位級差異合併（entries_patch）」：
- *    當手機與電腦同時開啟且未重新整理就各自打卡時，GAS 會在 LockService 鎖定內讀取試算表最新資料，
- *    僅合併本次有異動的善行欄位，絕不覆蓋其他裝置已打的卡，並立即回傳合併後最新紀錄給前端！
- * 2. 【善行封存與歷史名稱快照】
- *    - `Config_Deeds` 新增 `archived`、`archived_at` 欄位，封存後的善行不再出現於每日打卡，但保留原名稱與模式供歷史統計。
- *    - `Daily_Records` 新增 `readable_summary`（人類可讀摘要，如「晨起緣念:✓ | 拜佛:50 | 背書:3-1」）與
- *      `deed_snapshot_json`（當日打卡善行的名稱／模式快照），即使原善行遭封存或刪除，歷史紀錄仍完全可辨識！
- * 3. 【版本回報】所有 API 回應皆附帶 `version: "1.2"`，方便網站端確認前後端版本一致。
+ * 更新內容（v1.3）：
+ * 1. 【獨立筆記工作表】新增專用的「心情筆記」工作表（欄位：日期、星期、心情／善行筆記、更新時間），
+ *    筆記與心情紀錄不再混在 Daily_Records 打卡表中，方便直接在試算表舒適閱讀。
+ * 2. 【純淨月報表】產生的月報表（如 `2026年12月`）移除筆記欄，完全聚焦於每日善行打卡與統計。
+ * 3. 保留 v1.2 欄位級防呆合併同步（多裝置同時打卡不互蓋）、善行封存與名稱快照、以及跨模組自動打卡 API。
  *
  * 更新既有部署步驟（原 GAS ID 不變）：
  * 1. 開啟 Google 試算表 →「擴充功能」→「Apps Script」。
@@ -17,9 +13,10 @@
  * 3. 點右上角「部署」→「管理部署作業」→ 點目前部署右側鉛筆「編輯」→ 版本改選「建立新版本」→「部署」。
  */
 
-const GAS_VERSION = '1.2';
+const GAS_VERSION = '1.3';
 const SHEET_DEEDS = 'Config_Deeds';
 const SHEET_RECORDS = 'Daily_Records';
+const SHEET_JOURNALS = '心情筆記';
 
 const DEED_HEADERS = [
   'id', 'name', 'category', 'mode', 'unit',
@@ -27,10 +24,17 @@ const DEED_HEADERS = [
   'archived', 'archived_at'
 ];
 
+// 保留欄位位置相容既有 Daily_Records（第 3 欄 legacy journal 留空，新筆記統一寫入「心情筆記」工作表）
 const RECORD_HEADERS = [
   'date', 'entries_json', 'journal', 'done_count', 'updated_at',
   'readable_summary', 'deed_snapshot_json'
 ];
+
+const JOURNAL_HEADERS = [
+  '日期', '星期', '心情／善行筆記', '更新時間'
+];
+
+const WEEKDAYS_ZH_GAS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 
 function jsonResponse_(obj) {
   return ContentService
@@ -52,18 +56,42 @@ function getOrInitSheet_(name, headers) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
   } else {
-    // 若試算表為舊版欄位數，自動往右補齊新版標題欄，不影響既有資料
     const curCols = sheet.getLastColumn();
     if (curCols < headers.length) {
-      const existingHdrs = sheet.getRange(1, 1, 1, curCols).getValues()[0];
       const newHdrs = headers.slice(curCols);
       sheet.getRange(1, curCols + 1, 1, newHdrs.length)
         .setValues([newHdrs])
         .setBackground('#CFE2F3')
         .setFontWeight('bold');
-      // 保留原標題不動
-      void existingHdrs;
     }
+  }
+  return sheet;
+}
+
+/**
+ * 取得或初始化專用的「心情筆記」工作表（方便閱讀的排版與欄寬）
+ */
+function getOrInitJournalsSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_JOURNALS);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_JOURNALS);
+    sheet.appendRow(JOURNAL_HEADERS);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, JOURNAL_HEADERS.length)
+      .setBackground('#E5F0E8')
+      .setFontFamily('Noto Sans TC')
+      .setFontWeight('bold')
+      .setHorizontalAlignment('center')
+      .setVerticalAlignment('middle');
+    sheet.setRowHeight(1, 30);
+    sheet.setColumnWidth(1, 108); // 日期
+    sheet.setColumnWidth(2, 64);  // 星期
+    sheet.setColumnWidth(3, 560); // 心情／善行筆記
+    sheet.setColumnWidth(4, 148); // 更新時間
+  } else if (sheet.getLastRow() === 0) {
+    sheet.appendRow(JOURNAL_HEADERS);
+    sheet.setFrozenRows(1);
   }
   return sheet;
 }
@@ -90,6 +118,17 @@ function getTodayDateKey_() {
   return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 }
 
+function getWeekdayLabel_(dateKey) {
+  const parts = String(dateKey || '').split('-').map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return '';
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  return WEEKDAYS_ZH_GAS[dt.getDay()] || '';
+}
+
+function formatReadableTimestamp_(dateObj) {
+  return Utilities.formatDate(dateObj || new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+}
+
 function isEntryDone_(deed, value) {
   if (value === undefined || value === null || value === '') return false;
   const mode = deed ? deed.mode : '';
@@ -103,7 +142,6 @@ function isEntryDone_(deed, value) {
   if (mode === 'text') {
     return String(value).trim().length > 0;
   }
-  // 若找不到 deed 定義，有非空非 false 非 0 值即視為有做
   if (value === false || value === 0 || value === '0' || value === 'false') return false;
   return String(value).trim().length > 0;
 }
@@ -121,10 +159,6 @@ function countDoneDeeds_(deeds, entries, snapshot) {
   return count;
 }
 
-/**
- * 產生當日人類可讀打卡摘要（方便直接在 Google Sheet 查看 Daily_Records）
- * 例：晨起緣念:✓ | 拜佛:50拜 | 背書:3-1
- */
 function buildReadableSummary_(deeds, entries, snapshot) {
   const deedMap = {};
   deeds.forEach((d) => { deedMap[d.id] = d; });
@@ -155,9 +189,6 @@ function buildReadableSummary_(deeds, entries, snapshot) {
   return parts.join(' | ');
 }
 
-/**
- * 為所有已打卡的 deedId 補齊名稱／分類／模式快照，確保未來刪除或封存仍可對應
- */
 function enrichDeedSnapshot_(deeds, entries, existingSnapshot, incomingSnapshot) {
   const snap = Object.assign({}, existingSnapshot || {}, incomingSnapshot || {});
   const deedMap = {};
@@ -177,9 +208,6 @@ function enrichDeedSnapshot_(deeds, entries, existingSnapshot, incomingSnapshot)
   return snap;
 }
 
-/**
- * 合併兩個裝置對同一天筆記的編輯（防呆：不互相覆蓋）
- */
 function mergeJournalText_(existingJournal, baseJournal, newJournal) {
   const cur = String(existingJournal || '');
   const next = String(newJournal || '');
@@ -187,11 +215,9 @@ function mergeJournalText_(existingJournal, baseJournal, newJournal) {
     return next;
   }
   const base = String(baseJournal || '');
-  // 若雲端內容與本次編輯前的基準一致（或雲端原本為空），可直接套用新內容
   if (!cur || cur === base || cur === next) {
     return next;
   }
-  // 雲端已被另一裝置修改過：若本次清空則保留雲端，否則合併兩邊不重複的行
   if (!next.trim()) {
     return cur;
   }
@@ -215,8 +241,8 @@ function verifyExternalToken_(providedToken) {
 
 /**
  * GET:
- * - ?action=pull (預設)           : 讀取雲端善行設定與所有每日紀錄
- * - ?action=list_deeds            : 僅讀取固定善行清單（供其他模組查詢可用名稱與 ID）
+ * - ?action=pull (預設)           : 讀取善行設定、每日打卡（Daily_Records）與獨立筆記（心情筆記）
+ * - ?action=list_deeds            : 僅讀取固定善行清單（供其他模組查詢）
  * - ?action=external_checkin      : 簡易 GET 跨模組打卡（也接受 action=checkin）
  */
 function doGet(e) {
@@ -268,7 +294,34 @@ function doGet(e) {
     }
 
     const recordsSheet = getOrInitSheet_(SHEET_RECORDS, RECORD_HEADERS);
+    const journalsSheet = getOrInitJournalsSheet_();
+
     const records = readRecords_(recordsSheet);
+    const journalsMap = readJournalsMap_(journalsSheet);
+
+    // 將獨立「心情筆記」工作表的筆記對應合併回 records 回傳給網站（打卡頁底部筆記方塊使用）
+    const recordsByDate = {};
+    records.forEach((r) => {
+      if (journalsMap[r.date] !== undefined) {
+        r.journal = journalsMap[r.date].journal;
+      }
+      recordsByDate[r.date] = r;
+    });
+
+    // 若某天只有寫筆記而未打任何卡，也一併回傳給前端顯示
+    Object.keys(journalsMap).forEach((dateKey) => {
+      if (!recordsByDate[dateKey]) {
+        records.push({
+          date: dateKey,
+          entries: {},
+          journal: journalsMap[dateKey].journal,
+          done_count: 0,
+          updated_at: journalsMap[dateKey].updated_at || '',
+          readable_summary: '',
+          deed_snapshot: {}
+        });
+      }
+    });
 
     return jsonResponse_({
       ok: true,
@@ -285,10 +338,10 @@ function doGet(e) {
 
 /**
  * POST :
- * - action = 'sync' / 'full_sync'      : 欄位級防呆合併同步（不覆蓋其他裝置的打卡紀錄）
+ * - action = 'sync' / 'full_sync'      : 欄位級防呆合併同步（打卡寫入 Daily_Records，筆記獨立寫入「心情筆記」）
  * - action = 'external_checkin'        : 跨模組連動自動打卡
- * - action = 'generate_monthly_sheet'  : 產生／更新指定月份的格式化 Google Sheet 報表
- * - action = 'generate_annual_sheet'   : 產生／更新指定年份的「年度總和」格式化報表
+ * - action = 'generate_monthly_sheet'  : 產生／更新指定月份的純淨月報表（不含筆記欄）
+ * - action = 'generate_annual_sheet'   : 產生／更新指定年份的「年度總和」報表
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -311,6 +364,7 @@ function doPost(e) {
 
     const deedsSheet = getOrInitSheet_(SHEET_DEEDS, DEED_HEADERS);
     const recordsSheet = getOrInitSheet_(SHEET_RECORDS, RECORD_HEADERS);
+    const journalsSheet = getOrInitJournalsSheet_();
 
     if (Array.isArray(payload.deeds)) {
       replaceAllDeeds_(deedsSheet, payload.deeds);
@@ -320,7 +374,13 @@ function doPost(e) {
     let mergedRecords = [];
 
     if (Array.isArray(payload.records) && payload.records.length > 0) {
-      mergedRecords = mergeUpsertRecords_(recordsSheet, latestDeeds, payload.records, action === 'full_sync');
+      mergedRecords = mergeUpsertRecords_(
+        recordsSheet,
+        journalsSheet,
+        latestDeeds,
+        payload.records,
+        action === 'full_sync'
+      );
     }
 
     return jsonResponse_({
@@ -344,6 +404,7 @@ function handleExternalCheckin_(payload) {
 
   const deedsSheet = getOrInitSheet_(SHEET_DEEDS, DEED_HEADERS);
   const recordsSheet = getOrInitSheet_(SHEET_RECORDS, RECORD_HEADERS);
+  const journalsSheet = getOrInitJournalsSheet_();
 
   const deeds = readDeeds_(deedsSheet);
   const source = String(payload.source || 'external').trim();
@@ -381,7 +442,6 @@ function handleExternalCheckin_(payload) {
     deed_snapshot: {}
   };
   const entries = Object.assign({}, existingRec.entries || {});
-  let journal = String(existingRec.journal || '');
 
   const updated = [];
   const skipped = [];
@@ -396,7 +456,6 @@ function handleExternalCheckin_(payload) {
       deed = deeds.find((d) => d.id === reqId) || null;
     }
     if (!deed && reqName) {
-      // 優先匹配未封存的善行，其次匹配全部
       deed = deeds.find((d) => !d.archived && String(d.name || '').trim() === reqName)
         || deeds.find((d) => String(d.name || '').trim() === reqName)
         || null;
@@ -494,28 +553,33 @@ function handleExternalCheckin_(payload) {
     });
   });
 
+  if (deedsModified) {
+    replaceAllDeeds_(deedsSheet, deeds);
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  // 筆記獨立寫入「心情筆記」工作表
   const journalAppend = String(payload.journal_append || '').trim();
   if (journalAppend) {
+    const journalsMap = readJournalsMap_(journalsSheet);
+    let journal = journalsMap[dateKey] ? journalsMap[dateKey].journal : String(existingRec.journal || '');
     const existingLines = journal.split(/\r?\n/).map((l) => l.trim());
     if (existingLines.indexOf(journalAppend) < 0) {
       journal = journal ? (journal + '\n' + journalAppend) : journalAppend;
     }
-  }
-
-  if (deedsModified) {
-    replaceAllDeeds_(deedsSheet, deeds);
+    upsertJournalRow_(journalsSheet, dateKey, journal, now);
   }
 
   const snapshot = enrichDeedSnapshot_(deeds, entries, existingRec.deed_snapshot, null);
   const doneCount = countDoneDeeds_(deeds, entries, snapshot);
   const readableSummary = buildReadableSummary_(deeds, entries, snapshot);
-  const nowIso = new Date().toISOString();
 
-  if (updated.length > 0 || journalAppend) {
+  if (updated.length > 0) {
     writeRecordRow_(recordsSheet, {
       date: dateKey,
       entries,
-      journal,
       done_count: doneCount,
       updated_at: nowIso,
       readable_summary: readableSummary,
@@ -536,7 +600,68 @@ function handleExternalCheckin_(payload) {
   });
 }
 
-// ==================== 資料讀寫輔助 ====================
+// ==================== 獨立「心情筆記」工作表讀寫 ====================
+function readJournalsMap_(sheet) {
+  const map = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return map;
+  const values = sheet.getRange(2, 1, lastRow - 1, JOURNAL_HEADERS.length).getValues();
+  values.forEach((row, idx) => {
+    const dateKey = formatDateKey_(row[0]);
+    if (!dateKey) return;
+    map[dateKey] = {
+      rowNum: idx + 2,
+      date: dateKey,
+      journal: String(row[2] || ''),
+      updated_at: String(row[3] || '')
+    };
+  });
+  return map;
+}
+
+function upsertJournalRow_(sheet, dateKey, journalText, nowDate) {
+  const map = readJournalsMap_(sheet);
+  const existing = map[dateKey];
+  const trimmed = String(journalText || '').trim();
+
+  if (!trimmed) {
+    // 若使用者清空該日筆記，刪除空白列讓「心情筆記」維持乾淨易讀
+    if (existing && existing.rowNum) {
+      sheet.deleteRow(existing.rowNum);
+    }
+    return;
+  }
+
+  const rowArr = [
+    dateKey,
+    getWeekdayLabel_(dateKey),
+    String(journalText),
+    formatReadableTimestamp_(nowDate)
+  ];
+
+  let targetRow;
+  if (existing && existing.rowNum) {
+    targetRow = existing.rowNum;
+    sheet.getRange(targetRow, 1).setNumberFormat('@');
+    sheet.getRange(targetRow, 1, 1, JOURNAL_HEADERS.length).setValues([rowArr]);
+  } else {
+    targetRow = sheet.getLastRow() + 1;
+    sheet.getRange(targetRow, 1).setNumberFormat('@');
+    sheet.getRange(targetRow, 1, 1, JOURNAL_HEADERS.length).setValues([rowArr]);
+  }
+
+  // 套用舒適的閱讀樣式（靠上對齊、筆記欄自動換行）
+  sheet.getRange(targetRow, 1, 1, JOURNAL_HEADERS.length)
+    .setFontFamily('Noto Sans TC')
+    .setFontSize(10.5)
+    .setVerticalAlignment('top')
+    .setBorder(true, true, true, true, true, true, '#D9D9D9', SpreadsheetApp.BorderStyle.SOLID);
+  sheet.getRange(targetRow, 1, 1, 2).setHorizontalAlignment('center');
+  sheet.getRange(targetRow, 3).setHorizontalAlignment('left').setWrap(true);
+  sheet.getRange(targetRow, 4).setHorizontalAlignment('center').setFontColor('#666666').setFontSize(9.5);
+}
+
+// ==================== 善行與打卡資料讀寫輔助 ====================
 function readDeeds_(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
@@ -591,7 +716,7 @@ function readRecords_(sheet) {
     list.push({
       date: dateKey,
       entries,
-      journal: String(row[2] || ''),
+      journal: String(row[2] || ''), // 相容舊資料，若有新「心情筆記」工作表會以該表為準
       done_count: Number(row[3]) || 0,
       updated_at: String(row[4] || ''),
       readable_summary: String(row[5] || ''),
@@ -664,10 +789,11 @@ function replaceAllDeeds_(sheet, deeds) {
 
 function writeRecordRow_(sheet, rec) {
   const existing = findRecordByDate_(sheet, rec.date);
+  // Daily_Records 不再寫入 journal（第 3 欄保持空白，筆記統一收在「心情筆記」工作表）
   const rowArr = [
     rec.date,
     JSON.stringify(rec.entries || {}),
-    String(rec.journal || ''),
+    '',
     Number(rec.done_count) || 0,
     String(rec.updated_at || new Date().toISOString()),
     String(rec.readable_summary || ''),
@@ -684,17 +810,17 @@ function writeRecordRow_(sheet, rec) {
 }
 
 /**
- * 欄位級安全合併寫入（核心防呆機制）：
- * - 若收到 `entries_patch`：只更新本次有變動的 deedId，絕不覆蓋其他裝置在試算表上已打的卡！
- * - 若收到 `full_sync` 且無 `entries_patch`：對現有試算表紀錄做安全聯集合併（保留雲端獨有打卡項），避免全量推送蓋掉另一裝置資料。
+ * 欄位級安全合併寫入：
+ * - 打卡項目寫入 Daily_Records（絕不覆蓋其他裝置已打的卡）
+ * - 筆記與心情紀錄獨立寫入「心情筆記」工作表（同樣支援防覆蓋合併）
  */
-function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
-  const lastRow = sheet.getLastRow();
-  const colCount = Math.max(sheet.getLastColumn(), RECORD_HEADERS.length);
+function mergeUpsertRecords_(recordsSheet, journalsSheet, deeds, incomingRecords, isFullSync) {
+  const lastRow = recordsSheet.getLastRow();
+  const colCount = Math.max(recordsSheet.getLastColumn(), RECORD_HEADERS.length);
   const existingByDate = {};
 
   if (lastRow > 1) {
-    const allValues = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
+    const allValues = recordsSheet.getRange(2, 1, lastRow - 1, colCount).getValues();
     allValues.forEach((row, idx) => {
       const key = formatDateKey_(row[0]);
       if (!key) return;
@@ -721,7 +847,9 @@ function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
     });
   }
 
-  const nowIso = new Date().toISOString();
+  const journalsMap = readJournalsMap_(journalsSheet);
+  const now = new Date();
+  const nowIso = now.toISOString();
   const newRows = [];
   const mergedResults = [];
 
@@ -731,10 +859,10 @@ function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
 
     const existing = existingByDate[dateKey] || null;
     const mergedEntries = Object.assign({}, existing ? existing.entries : {});
-    let mergedJournal = existing ? existing.journal : '';
+    let hasEntryChange = false;
 
-    if (rec.entries_patch && typeof rec.entries_patch === 'object') {
-      // 欄位級增量合併：只套用有異動的 deedId，其餘保留雲端原值！
+    if (rec.entries_patch && typeof rec.entries_patch === 'object' && Object.keys(rec.entries_patch).length > 0) {
+      hasEntryChange = true;
       Object.keys(rec.entries_patch).forEach((deedId) => {
         const val = rec.entries_patch[deedId];
         if (val === null || val === undefined || val === false || val === '' || val === 0) {
@@ -744,8 +872,9 @@ function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
         }
       });
     } else if (rec.entries && typeof rec.entries === 'object') {
-      // 相容舊版前端或全量推送：與雲端做聯集合併，不清空其他裝置獨有的打卡項
-      Object.keys(rec.entries).forEach((deedId) => {
+      const keys = Object.keys(rec.entries);
+      if (keys.length > 0) hasEntryChange = true;
+      keys.forEach((deedId) => {
         const val = rec.entries[deedId];
         if (val !== null && val !== undefined && val !== false && val !== '' && val !== 0) {
           mergedEntries[deedId] = val;
@@ -755,12 +884,24 @@ function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
       });
     }
 
+    // 處理獨立筆記工作表「心情筆記」
+    const existingJournal = journalsMap[dateKey]
+      ? journalsMap[dateKey].journal
+      : (existing ? existing.journal : '');
+    let mergedJournal = existingJournal;
+    let shouldWriteJournal = false;
+
     if (rec.journal_changed === true) {
-      mergedJournal = mergeJournalText_(mergedJournal, rec.base_journal, rec.journal);
-    } else if (!existing && rec.journal) {
+      mergedJournal = mergeJournalText_(existingJournal, rec.base_journal, rec.journal);
+      shouldWriteJournal = true;
+    } else if (isFullSync && rec.journal && !existingJournal) {
       mergedJournal = String(rec.journal);
-    } else if (isFullSync && rec.journal && !mergedJournal) {
-      mergedJournal = String(rec.journal);
+      shouldWriteJournal = true;
+    }
+
+    if (shouldWriteJournal) {
+      upsertJournalRow_(journalsSheet, dateKey, mergedJournal, now);
+      journalsMap[dateKey] = { date: dateKey, journal: mergedJournal, updated_at: formatReadableTimestamp_(now) };
     }
 
     const mergedSnapshot = enrichDeedSnapshot_(
@@ -772,31 +913,34 @@ function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
     const doneCount = countDoneDeeds_(deeds, mergedEntries, mergedSnapshot);
     const readableSummary = buildReadableSummary_(deeds, mergedEntries, mergedSnapshot);
 
-    const rowArr = [
-      dateKey,
-      JSON.stringify(mergedEntries),
-      mergedJournal,
-      doneCount,
-      nowIso,
-      readableSummary,
-      JSON.stringify(mergedSnapshot)
-    ];
+    // 只有當該日有打卡資料或原本已存在 Daily_Records 列時才寫入 Daily_Records（純寫筆記不產生空打卡列）
+    if (hasEntryChange || existing || Object.keys(mergedEntries).length > 0) {
+      const rowArr = [
+        dateKey,
+        JSON.stringify(mergedEntries),
+        '', // Daily_Records 不存放筆記
+        doneCount,
+        nowIso,
+        readableSummary,
+        JSON.stringify(mergedSnapshot)
+      ];
 
-    if (existing && existing.rowNum) {
-      sheet.getRange(existing.rowNum, 1).setNumberFormat('@');
-      sheet.getRange(existing.rowNum, 1, 1, RECORD_HEADERS.length).setValues([rowArr]);
-      existing.entries = mergedEntries;
-      existing.journal = mergedJournal;
-      existing.deed_snapshot = mergedSnapshot;
-    } else {
-      newRows.push(rowArr);
-      existingByDate[dateKey] = {
-        rowNum: lastRow + newRows.length,
-        date: dateKey,
-        entries: mergedEntries,
-        journal: mergedJournal,
-        deed_snapshot: mergedSnapshot
-      };
+      if (existing && existing.rowNum) {
+        recordsSheet.getRange(existing.rowNum, 1).setNumberFormat('@');
+        recordsSheet.getRange(existing.rowNum, 1, 1, RECORD_HEADERS.length).setValues([rowArr]);
+        existing.entries = mergedEntries;
+        existing.journal = '';
+        existing.deed_snapshot = mergedSnapshot;
+      } else {
+        newRows.push(rowArr);
+        existingByDate[dateKey] = {
+          rowNum: lastRow + newRows.length,
+          date: dateKey,
+          entries: mergedEntries,
+          journal: '',
+          deed_snapshot: mergedSnapshot
+        };
+      }
     }
 
     mergedResults.push({
@@ -811,15 +955,15 @@ function mergeUpsertRecords_(sheet, deeds, incomingRecords, isFullSync) {
   });
 
   if (newRows.length > 0) {
-    const startRow = sheet.getLastRow() + 1;
-    sheet.getRange(startRow, 1, newRows.length, 1).setNumberFormat('@');
-    sheet.getRange(startRow, 1, newRows.length, RECORD_HEADERS.length).setValues(newRows);
+    const startRow = recordsSheet.getLastRow() + 1;
+    recordsSheet.getRange(startRow, 1, newRows.length, 1).setNumberFormat('@');
+    recordsSheet.getRange(startRow, 1, newRows.length, RECORD_HEADERS.length).setValues(newRows);
   }
 
   return mergedResults;
 }
 
-// ==================== 產生月報表（參考 2021善行記錄「7」工作表） ====================
+// ==================== 產生純淨月報表（不含筆記欄，完全對應 2021善行記錄「7」工作表） ====================
 function handleGenerateMonthlySheet_(payload) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const year = Number(payload.year);
@@ -843,8 +987,7 @@ function handleGenerateMonthlySheet_(payload) {
   const deedStartCol = 4; // D欄起
   const deedCount = deeds.length;
   const lastDeedCol = deedStartCol + deedCount - 1;
-  const journalCol = lastDeedCol + 1;
-  const totalCols = journalCol;
+  const totalCols = lastDeedCol; // 純善行報表，不含筆記欄
   const firstDataRow = 4;
   const lastDataRow = firstDataRow + days.length - 1;
   const totalRows = lastDataRow;
@@ -854,11 +997,9 @@ function handleGenerateMonthlySheet_(payload) {
       sheet.getRange(firstDataRow, deedStartCol + idx, days.length, 1).setNumberFormat('@');
     }
   });
-  sheet.getRange(firstDataRow, journalCol, days.length, 1).setNumberFormat('@');
 
   const row1 = new Array(totalCols).fill('');
   row1[0] = '月份';
-  row1[journalCol - 1] = '筆記';
 
   const mergeRanges = [];
   let spanStart = 0;
@@ -883,7 +1024,6 @@ function handleGenerateMonthlySheet_(payload) {
   deeds.forEach((d, idx) => {
     row2[deedStartCol - 1 + idx] = d.name;
   });
-  row2[journalCol - 1] = '心情／善行筆記';
 
   const row3 = new Array(totalCols).fill('');
   row3[2] = '總和';
@@ -895,8 +1035,6 @@ function handleGenerateMonthlySheet_(payload) {
       row3[deedStartCol - 1 + idx] = '=SUM(' + colLetter + firstDataRow + ':' + colLetter + lastDataRow + ')';
     }
   });
-  const journalColLetter = colToLetter_(journalCol);
-  row3[journalCol - 1] = '=COUNTA(' + journalColLetter + firstDataRow + ':' + journalColLetter + lastDataRow + ')';
 
   const firstDeedLetter = colToLetter_(deedStartCol);
   const lastDeedLetter = colToLetter_(lastDeedCol);
@@ -910,7 +1048,6 @@ function handleGenerateMonthlySheet_(payload) {
       const v = d.values ? d.values[deed.id] : '';
       row[deedStartCol - 1 + dIdx] = (v === undefined || v === null) ? '' : v;
     });
-    row[journalCol - 1] = d.journal || '';
     return row;
   });
 
@@ -952,9 +1089,6 @@ function handleGenerateMonthlySheet_(payload) {
   });
   sheet.getRange(firstDataRow, 1, days.length, totalCols).setBackgrounds(bgMatrix);
   sheet.getRange(firstDataRow, 3, days.length, 1).setFontWeight('bold');
-  sheet.getRange(firstDataRow, journalCol, days.length, 1)
-    .setHorizontalAlignment('left')
-    .setWrap(true);
 
   sheet.setFrozenRows(3);
   sheet.setFrozenColumns(3);
@@ -965,7 +1099,6 @@ function handleGenerateMonthlySheet_(payload) {
   deeds.forEach((d, idx) => {
     sheet.setColumnWidth(deedStartCol + idx, d.mode === 'text' ? 92 : 70);
   });
-  sheet.setColumnWidth(journalCol, 280);
   sheet.setRowHeight(1, 26);
   sheet.setRowHeight(2, 42);
   sheet.setRowHeight(3, 28);
