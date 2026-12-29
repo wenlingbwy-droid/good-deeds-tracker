@@ -2,7 +2,7 @@
  * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
-  const APP_VERSION = 'v1.3.0';
+  const APP_VERSION = 'v1.3.1';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const PENDING_KEY = 'good_deeds_pending_patches_v1';
   const SYNC_DEBOUNCE_MS = 1600;

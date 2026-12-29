@@ -337,7 +337,7 @@
             <span class="check-circle" aria-hidden="true">${done ? '✓' : ''}</span>
             <span class="deed-name">${escapeHtml(deed.name)}</span>
           </div>
-          <span class="deed-status-badge">${done ? '已做 ✓' : '未做'}</span>
+          <span class="deed-status-badge">${done ? '已完成 ✓' : '待完成'}</span>
         </div>
       `;
     }
@@ -372,14 +372,14 @@
       <div class="deed-card mode-text ${done ? 'done' : ''}" data-deed-id="${escapeHtml(deed.id)}" data-mode="text">
         <div class="deed-card-top">
           <span class="deed-name">${escapeHtml(deed.name)}</span>
-          <span class="deed-status-badge">${done ? '有做 ✓' : '未填寫'}</span>
+          <span class="deed-status-badge">${done ? '已記錄 ✓' : '待填寫'}</span>
         </div>
         <input
           type="text"
           class="text-deed-input"
           value="${escapeHtml(textVal)}"
-          placeholder="${escapeHtml(deed.placeholder || '輸入內容即計為有做')}"
-          aria-label="${escapeHtml(deed.name)}紀錄文字"
+          placeholder="${escapeHtml(deed.placeholder || '填寫進度即計為完成')}"
+          aria-label="${escapeHtml(deed.name)}進度筆記"
         >
         ${recent ? `
           <div class="text-yesterday-hint">
@@ -446,7 +446,7 @@
       <div class="kpi-card">
         <div class="kpi-label">累計善行完成項次</div>
         <div class="kpi-value">${stats.totalChecks}</div>
-        <div class="kpi-sub">文字項有資料即計 1 項</div>
+        <div class="kpi-sub">進度筆記有填寫即計 1 項</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">打卡日均完成</div>
@@ -462,7 +462,7 @@
 
     // Horizontal Bars
     els.statsChartTitle.textContent = `${stats.year}年${stats.month}月 各項善行統計`;
-    els.statsChartHint.textContent = '有做/沒做與文字項統計天數；次數項同時呈現總次數與打卡天數';
+    els.statsChartHint.textContent = '完成打卡與進度筆記統計天數；次數累計同時呈現總數與天數';
 
     if (stats.deedStats.length === 0) {
       els.statsBarsContainer.innerHTML = '<div class="empty-state">尚無固定善行項目</div>';
@@ -474,14 +474,14 @@
           if (ds.deed.mode === 'count') {
             valLabel = `${ds.totalValue.toLocaleString()}${escapeHtml(ds.deed.unit || '次')}（${ds.doneDays} 天）`;
           } else if (ds.deed.mode === 'text') {
-            valLabel = `${ds.doneDays} 天有紀錄`;
+            valLabel = `${ds.doneDays} 天已記錄`;
           }
           return `
             <div class="stat-bar-item">
               <div class="stat-bar-head">
                 <span class="stat-bar-name">
                   ${escapeHtml(ds.deed.name)}
-                  <span class="mode-tag ${ds.deed.mode}">${ds.deed.mode === 'boolean' ? '勾選' : ds.deed.mode === 'count' ? '次數' : '文字'}</span>
+                  <span class="mode-tag ${ds.deed.mode}">${ds.deed.mode === 'boolean' ? '打卡' : ds.deed.mode === 'count' ? '累計' : '進度'}</span>
                   ${ds.deed.archived || ds.deed.isHistorical ? '<span class="mode-tag archived">已封存</span>' : ''}
                 </span>
                 <span class="stat-bar-val">${valLabel}</span>
@@ -636,7 +636,7 @@
   function renderSettingsView() {
     const deeds = Store.getDeeds({ onlyActive: false, includeArchived: false });
     const archivedDeeds = Store.getArchivedDeeds();
-    const modeName = { boolean: '有做／沒做', count: '做了幾次', text: '文字（有資料即有做）' };
+    const modeName = { boolean: '完成打卡', count: '次數累計', text: '進度筆記' };
 
     if (deeds.length === 0) {
       els.settingsDeedsList.innerHTML = '<div class="empty-state">尚未設定任何固定善行。<br>請點右上角「＋ 新增善行」自行建立，或於右側貼入 GAS ID 從 Google Sheet 載入既有的善行設定。</div>';
@@ -649,7 +649,7 @@
               <div class="setting-deed-title">
                 <span>${escapeHtml(d.name)}</span>
                 ${d.category ? `<span class="setting-deed-cat">${escapeHtml(d.category)}</span>` : ''}
-                <span class="mode-tag ${d.mode}">${modeName[d.mode] || '有做／沒做'}</span>
+                <span class="mode-tag ${d.mode}">${modeName[d.mode] || '完成打卡'}</span>
                 ${d.active === false ? '<span class="setting-deed-cat">暫停中</span>' : ''}
               </div>
             </div>
@@ -677,7 +677,7 @@
                 <div class="setting-deed-title">
                   <span>${escapeHtml(d.name)}</span>
                   ${d.category ? `<span class="setting-deed-cat">${escapeHtml(d.category)}</span>` : ''}
-                  <span class="mode-tag ${d.mode}">${modeName[d.mode] || '有做／沒做'}</span>
+                  <span class="mode-tag ${d.mode}">${modeName[d.mode] || '完成打卡'}</span>
                   <span class="setting-deed-cat">歷史 ${usedDays} 天${archDate ? `・${archDate} 封存` : ''}</span>
                 </div>
               </div>
@@ -938,7 +938,7 @@
         const done = val.trim().length > 0;
         card.classList.toggle('done', done);
         const badge = card.querySelector('.deed-status-badge');
-        if (badge) badge.textContent = done ? '有做 ✓' : '未填寫';
+        if (badge) badge.textContent = done ? '已記錄 ✓' : '待填寫';
         const grp = card.closest('.deeds-group');
         if (grp) {
           const cards = grp.querySelectorAll('.deed-card');
@@ -1184,7 +1184,7 @@
     els.settingsDeedsList.addEventListener('click', handleSettingsDeedAction);
     els.archivedDeedsList.addEventListener('click', handleSettingsDeedAction);
 
-    // 拖曳排序（Pointer Events：同時支援電腦滑鼠與手機觸控拖曳）
+    // 浮動式拖曳排序（Pointer Events：卡片跟隨手指／游標移動＋虛線落點框）
     let dragState = null;
     els.settingsDeedsList.addEventListener('pointerdown', (e) => {
       const handle = e.target.closest('.drag-handle');
@@ -1193,15 +1193,32 @@
       if (!row) return;
       e.preventDefault();
 
-      handle.setPointerCapture(e.pointerId);
-      row.classList.add('dragging');
+      const rect = row.getBoundingClientRect();
       const initialOrder = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
         .map((r) => r.dataset.settingDeedId);
+
+      // 建立虛線落點佔位框
+      const placeholder = document.createElement('div');
+      placeholder.className = 'drag-placeholder';
+      placeholder.style.height = `${rect.height}px`;
+      els.settingsDeedsList.insertBefore(placeholder, row);
+
+      // 將被拖曳列浮起跟隨手指／滑鼠
+      row.classList.add('dragging-floating');
+      row.style.left = `${rect.left}px`;
+      row.style.top = `${rect.top}px`;
+      row.style.width = `${rect.width}px`;
+      document.body.classList.add('is-dragging-deed');
+
+      handle.setPointerCapture(e.pointerId);
+      if (navigator.vibrate) navigator.vibrate(15);
 
       dragState = {
         pointerId: e.pointerId,
         row,
         handle,
+        placeholder,
+        offsetY: e.clientY - rect.top,
         initialOrder
       };
     });
@@ -1209,47 +1226,68 @@
     els.settingsDeedsList.addEventListener('pointermove', (e) => {
       if (!dragState || e.pointerId !== dragState.pointerId) return;
       e.preventDefault();
-      const pointerY = e.clientY;
-      const siblings = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
-        .filter((r) => r !== dragState.row);
 
+      const { row, placeholder, offsetY } = dragState;
+      const pointerY = e.clientY;
+      row.style.top = `${pointerY - offsetY}px`;
+
+      // 計算落點並即時移動虛線框
+      const siblings = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
+        .filter((r) => r !== row);
+
+      let moved = false;
       let inserted = false;
       for (const sib of siblings) {
         const rect = sib.getBoundingClientRect();
         const midY = rect.top + rect.height / 2;
         if (pointerY < midY) {
-          if (dragState.row.nextElementSibling !== sib) {
-            els.settingsDeedsList.insertBefore(dragState.row, sib);
+          if (placeholder.nextElementSibling !== sib) {
+            els.settingsDeedsList.insertBefore(placeholder, sib);
+            moved = true;
           }
           inserted = true;
           break;
         }
       }
-      if (!inserted && els.settingsDeedsList.lastElementChild !== dragState.row) {
-        els.settingsDeedsList.appendChild(dragState.row);
+      if (!inserted && els.settingsDeedsList.lastElementChild !== placeholder) {
+        els.settingsDeedsList.appendChild(placeholder);
+        moved = true;
       }
 
-      // 拖到視窗上下邊緣時自動捲動畫面
-      const edgeThreshold = 70;
-      if (pointerY < edgeThreshold) window.scrollBy(0, -10);
-      else if (pointerY > window.innerHeight - edgeThreshold) window.scrollBy(0, 10);
+      if (moved && navigator.vibrate) navigator.vibrate(6);
+
+      // 靠近螢幕上下邊緣時自動捲動
+      const edgeThreshold = 80;
+      if (pointerY < edgeThreshold) window.scrollBy(0, -12);
+      else if (pointerY > window.innerHeight - edgeThreshold) window.scrollBy(0, 12);
     });
 
     const finishDrag = (e) => {
       if (!dragState || e.pointerId !== dragState.pointerId) return;
-      const { row, handle, initialOrder } = dragState;
+      const { row, handle, placeholder, initialOrder } = dragState;
       dragState = null;
-      row.classList.remove('dragging');
+
       try {
         if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
       } catch (_) {}
+
+      // 將卡片放回虛線落點位置並清除浮動樣式
+      if (placeholder.parentNode) {
+        placeholder.parentNode.insertBefore(row, placeholder);
+        placeholder.remove();
+      }
+      row.classList.remove('dragging-floating');
+      row.style.left = '';
+      row.style.top = '';
+      row.style.width = '';
+      document.body.classList.remove('is-dragging-deed');
 
       const newOrder = Array.from(els.settingsDeedsList.querySelectorAll('.setting-deed-row'))
         .map((r) => r.dataset.settingDeedId);
 
       if (JSON.stringify(newOrder) !== JSON.stringify(initialOrder)) {
         Store.reorderDeeds(newOrder);
-        if (navigator.vibrate) navigator.vibrate(10);
+        if (navigator.vibrate) navigator.vibrate(12);
         showToast('已更新善行排序', 'success', 1600);
       }
     };
