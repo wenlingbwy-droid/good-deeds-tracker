@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/style.css?v=1.5.0">
+  <link rel="stylesheet" href="./css/style.css?v=1.5.1">
 </head>
 <body data-theme="light" data-layout="auto">
   <div class="app-shell">
@@ -23,7 +23,7 @@
       <div class="sidebar-brand">
         <div class="brand-seal" aria-hidden="true">善</div>
         <div class="brand-text">
-          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.5.0</span></h1>
+          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.5.1</span></h1>
           <p class="brand-sub">每日隨喜打卡・雲端報表</p>
         </div>
       </div>
@@ -81,7 +81,7 @@
       <div class="mobile-brand">
         <div class="brand-seal sm" aria-hidden="true">善</div>
         <div>
-          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.5.0</span></span>
+          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.5.1</span></span>
           <span class="mobile-brand-sub" id="mobileHeaderSub">每日打卡</span>
         </div>
       </div>
@@ -177,20 +177,6 @@
             </div>
             <button type="button" class="date-arrow-btn sm" id="statsNextPeriodBtn" aria-label="下一期">›</button>
           </div>
-
-          <div class="stats-actions">
-            <button type="button" class="btn btn-outline btn-sm" id="exportCsvBtn">下載 CSV</button>
-            <button type="button" class="btn btn-accent btn-sm" id="generateSheetBtn">
-              <span class="btn-icon" aria-hidden="true">📊</span>
-              <span id="generateSheetBtnLabel">產生月表格</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 產生表格結果提示 Banner -->
-        <div class="sheet-result-banner hidden" id="sheetResultBanner">
-          <div class="sheet-result-text" id="sheetResultText"></div>
-          <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary" id="sheetResultLink">開啟 Google 試算表 ↗</a>
         </div>
 
         <!-- KPI 摘要卡片 -->
@@ -209,14 +195,25 @@
           </div>
         </div>
 
-        <!-- 報表預覽表格（僅網站版顯示，對應 Google Sheet 純善行報表結構） -->
-        <div class="panel-card desktop-only-panel" id="statsPreviewCard">
+        <!-- 報表預覽表格（網站與手機皆顯示，附下載 CSV 與產生表格按鈕） -->
+        <div class="panel-card" id="statsPreviewCard">
           <div class="panel-header">
-            <div>
-              <h2 class="panel-title" id="statsTableTitle">月報表預覽（對應 Google Sheet 格式）</h2>
-              <p class="panel-desc" id="statsTableDesc">橘底為週末，藍色為日期統計與各項總和，按上方「產生月表格」即可一鍵寫入 Google Sheet。</p>
+            <h2 class="panel-title" id="statsTableTitle">報表預覽</h2>
+            <div class="stats-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="exportCsvBtn">下載 CSV</button>
+              <button type="button" class="btn btn-accent btn-sm" id="generateSheetBtn">
+                <span class="btn-icon" aria-hidden="true">📊</span>
+                <span id="generateSheetBtnLabel">產生月表格</span>
+              </button>
             </div>
           </div>
+
+          <!-- 產生表格結果提示 Banner -->
+          <div class="sheet-result-banner hidden" id="sheetResultBanner">
+            <div class="sheet-result-text" id="sheetResultText"></div>
+            <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary" id="sheetResultLink">開啟 Google 試算表 ↗</a>
+          </div>
+
           <div class="sheet-table-wrap">
             <table class="sheet-preview-table" id="statsPreviewTable">
               <!-- JS 動態產生 -->
@@ -367,7 +364,7 @@ Content-Type: text/plain;charset=utf-8
               <div class="version-info-box">
                 <div class="version-info-row">
                   <span>網站前端版本</span>
-                  <strong id="settingsAppVersion">v1.5.0</strong>
+                  <strong id="settingsAppVersion">v1.5.1</strong>
                 </div>
                 <div class="version-info-row">
                   <span>GAS 後端版本</span>
@@ -499,7 +496,7 @@ Content-Type: text/plain;charset=utf-8
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./js/store.js?v=1.5.0"></script>
-  <script src="./js/app.js?v=1.5.0"></script>
+  <script src="./js/store.js?v=1.5.1"></script>
+  <script src="./js/app.js?v=1.5.1"></script>
 </body>
 </html>

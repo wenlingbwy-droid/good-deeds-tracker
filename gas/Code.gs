@@ -17,10 +17,13 @@
  * 4. 點右上角「部署」→「管理部署作業」→ 鉛筆「編輯」→ 版本選「建立新版本」→「部署」。
  */
 
-const GAS_VERSION = '1.5';
+const GAS_VERSION = '1.5.1';
 const SHEET_DEEDS = 'Config_Deeds';
 const SHEET_RECORDS = 'Daily_Records';
 const SHEET_JOURNALS = '心情筆記';
+
+const MONTHLY_TAB_COLOR = '#3D85C6'; // 月報表分頁標籤色（沉穩藍）
+const ANNUAL_TAB_COLOR = '#F1C232';  // 年度總和分頁標籤色（暖金黃）
 
 const MAX_DEEDS = 200;
 const MAX_RECORDS_PER_SYNC = 400;
@@ -153,6 +156,27 @@ function colToLetter_(colNum) {
     n = Math.floor((n - 1) / 26);
   }
   return letter;
+}
+
+/**
+ * 計算善行項目欄寬：
+ * - 2 字或 4 字：固定 37px（2 字單行、4 字剛好 2x2 換行）
+ * - 其他字數：依全半形視覺字寬動態調整
+ */
+function calcDeedColWidth_(name) {
+  const s = String(name || '').trim();
+  const charCount = s.length;
+  if (charCount === 2 || charCount === 4) {
+    return 37;
+  }
+  let visualPx = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    visualPx += s.charCodeAt(i) > 255 ? 14 : 8;
+  }
+  if (charCount >= 6) {
+    return Math.max(52, Math.min(110, Math.ceil(visualPx / 2) + 16));
+  }
+  return Math.max(37, Math.min(96, Math.ceil(visualPx) + 12));
 }
 
 function formatDateKey_(val) {
@@ -1030,11 +1054,13 @@ function handleGenerateMonthlySheet_(payload) {
   const sheetName = year + '年' + month + '月';
   let sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
-    sheet = ss.insertSheet(sheetName, 0);
+    // 新增的報表工作表一律放在最後面
+    sheet = ss.insertSheet(sheetName, ss.getSheets().length);
   } else {
     sheet.getRange(1, 1, Math.max(1, sheet.getMaxRows()), Math.max(1, sheet.getMaxColumns())).breakApart();
     sheet.clear();
   }
+  sheet.setTabColor(MONTHLY_TAB_COLOR);
 
   const deedStartCol = 4;
   const deedCount = deeds.length;
@@ -1155,7 +1181,7 @@ function handleGenerateMonthlySheet_(payload) {
   sheet.setColumnWidth(2, 54);
   sheet.setColumnWidth(3, 56);
   deeds.forEach((d, idx) => {
-    sheet.setColumnWidth(deedStartCol + idx, d.mode === 'text' ? 92 : 70);
+    sheet.setColumnWidth(deedStartCol + idx, calcDeedColWidth_(d.name));
   });
   sheet.setRowHeight(1, 26);
   sheet.setRowHeight(2, 42);
@@ -1188,11 +1214,13 @@ function handleGenerateAnnualSheet_(payload) {
   const sheetName = year + '年度總和';
   let sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
-    sheet = ss.insertSheet(sheetName, 0);
+    // 新增的年度總和工作表一律放在最後面
+    sheet = ss.insertSheet(sheetName, ss.getSheets().length);
   } else {
     sheet.getRange(1, 1, Math.max(1, sheet.getMaxRows()), Math.max(1, sheet.getMaxColumns())).breakApart();
     sheet.clear();
   }
+  sheet.setTabColor(ANNUAL_TAB_COLOR);
 
   const totalCols = deeds.length + 2;
   const totalRows = 14;
@@ -1249,9 +1277,10 @@ function handleGenerateAnnualSheet_(payload) {
   sheet.setFrozenColumns(1);
 
   sheet.setColumnWidth(1, 86);
-  for (let c = 2; c <= totalCols; c += 1) {
-    sheet.setColumnWidth(c, 82);
-  }
+  deeds.forEach((d, idx) => {
+    sheet.setColumnWidth(2 + idx, calcDeedColWidth_(d.name));
+  });
+  sheet.setColumnWidth(totalCols, 68);
   sheet.setRowHeight(1, 42);
   sheet.setRowHeight(2, 30);
 

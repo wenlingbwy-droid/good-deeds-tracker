@@ -70,7 +70,6 @@
     statsChartHint: $('#statsChartHint'),
     statsBarsContainer: $('#statsBarsContainer'),
     statsTableTitle: $('#statsTableTitle'),
-    statsTableDesc: $('#statsTableDesc'),
     statsPreviewTable: $('#statsPreviewTable'),
 
     // Settings view
@@ -507,8 +506,7 @@
     }
 
     // Monthly Sheet Preview Table (純善行報表，不含筆記欄)
-    els.statsTableTitle.textContent = `${stats.year}年${stats.month}月 報表預覽（對應 Google Sheet 格式）`;
-    els.statsTableDesc.textContent = '第1列為分類群組、第2列為善行項目、第3列為各項總和；週末以柔橘底標示。';
+    els.statsTableTitle.textContent = `${stats.year}年${stats.month}月 報表預覽`;
 
     const catSpans = [];
     stats.deeds.forEach((d) => {
@@ -610,9 +608,8 @@
       })
       .join('');
 
-    // Annual Summary Table (mirrors reference Google Sheet '年度總和')
-    els.statsTableTitle.textContent = `${stats.year}年度總和 報表預覽（對應 Google Sheet 格式）`;
-    els.statsTableDesc.textContent = '第1列為各項善行名稱、第2列黃底為年度加總（公式 SUM）、下方為一月至十二月各月統計。';
+    // Annual Summary Table
+    els.statsTableTitle.textContent = `${stats.year}年度總和 報表預覽`;
 
     const hdr = `
       <tr>
