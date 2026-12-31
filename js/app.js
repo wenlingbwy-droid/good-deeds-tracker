@@ -80,6 +80,7 @@
     archivedDeedsCount: $('#archivedDeedsCount'),
     archivedDeedsList: $('#archivedDeedsList'),
     gasIdInput: $('#gasIdInput'),
+    gasTokenInput: $('#gasTokenInput'),
     gasUrlPreview: $('#gasUrlPreview'),
     saveGasBtn: $('#saveGasBtn'),
     pullCloudBtn: $('#pullCloudBtn'),
@@ -92,6 +93,7 @@
     checkUpdateBtn: $('#checkUpdateBtn'),
     exportJsonBtn: $('#exportJsonBtn'),
     importJsonInput: $('#importJsonInput'),
+    clearLocalDataBtn: $('#clearLocalDataBtn'),
 
     // Modal
     deedModalBackdrop: $('#deedModalBackdrop'),
@@ -181,7 +183,7 @@
       } else if (gVer) {
         els.settingsGasVersion.textContent = `v${gVer}`;
         const numVer = parseFloat(gVer);
-        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.4);
+        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.5);
       } else {
         els.settingsGasVersion.textContent = '尚未偵測（請測試連線）';
         els.gasVersionWarn.classList.add('hidden');
@@ -703,16 +705,26 @@
 
     const s = Store.getSettings();
     els.gasIdInput.value = s.gasId || '';
+    if (els.gasTokenInput) els.gasTokenInput.value = s.apiToken || '';
     if (els.settingsAppVersion) els.settingsAppVersion.textContent = Store.APP_VERSION;
     updateGasPreviewText();
     applyThemeAndLayout();
   }
 
   function updateGasPreviewText() {
-    const normalized = Store.normalizeGasUrl(els.gasIdInput.value);
-    els.gasUrlPreview.textContent = normalized
-      ? `將連線至：${normalized}`
-      : '未設定（目前僅儲存於此瀏覽器本機）';
+    const raw = els.gasIdInput.value.trim();
+    if (!raw) {
+      els.gasUrlPreview.textContent = '未設定（目前僅儲存於此瀏覽器本機）';
+      els.gasUrlPreview.style.color = '';
+      return;
+    }
+    if (!Store.isValidGasId(raw)) {
+      els.gasUrlPreview.textContent = '⚠️ 格式不符：請僅輸入 GAS 部署作業 ID（英數、-、_ 組成，請勿貼入 http 網址）';
+      els.gasUrlPreview.style.color = 'var(--danger)';
+      return;
+    }
+    els.gasUrlPreview.textContent = `GAS ID 格式正確（將安全連線至 script.google.com）`;
+    els.gasUrlPreview.style.color = 'var(--primary)';
   }
 
   // ==================== 新增 / 編輯善行 Modal ====================
@@ -938,7 +950,12 @@
         }
         updateCheckinProgressOnly();
       } else if (e.target.classList.contains('text-deed-input')) {
-        const val = e.target.value;
+        let val = e.target.value;
+        if (Store.hasDangerousFormulaPrefix(val)) {
+          val = Store.stripDangerousFormulaPrefix(val);
+          e.target.value = val;
+          showToast('開頭不可為 =、+、-、@ 等公式符號', 'error', 2200);
+        }
         Store.setEntryValue(ui.selectedDate, deedId, val);
         const done = val.trim().length > 0;
         card.classList.toggle('done', done);
@@ -955,9 +972,14 @@
       }
     });
 
-    // 底部多行隨喜筆記
+    // 底部多行隨喜筆記（攔截開頭為 = + - @ 公式字元）
     els.dailyJournalInput.addEventListener('input', (e) => {
-      const val = e.target.value;
+      let val = e.target.value;
+      if (Store.hasDangerousFormulaPrefix(val)) {
+        val = Store.stripDangerousFormulaPrefix(val);
+        e.target.value = val;
+        showToast('筆記開頭不可為 =、+、-、@ 等公式符號', 'error', 2200);
+      }
       Store.setJournal(ui.selectedDate, val);
       els.journalCharCount.textContent = `${val.length} 字`;
       els.journalSaveStatus.textContent = '已自動儲存';
@@ -1088,10 +1110,11 @@
           const sheetName = res.data.sheetName || '';
           const sheetUrl = res.data.sheetUrl || '';
           els.sheetResultText.textContent = `已成功在 Google Sheet 產生「${sheetName}」報表工作表！`;
-          if (sheetUrl) {
+          if (sheetUrl && Store.isSafeSpreadsheetUrl(sheetUrl)) {
             els.sheetResultLink.href = sheetUrl;
             els.sheetResultLink.classList.remove('hidden');
           } else {
+            els.sheetResultLink.href = '#';
             els.sheetResultLink.classList.add('hidden');
           }
           els.sheetResultBanner.classList.remove('hidden');
@@ -1135,6 +1158,18 @@
       const category = selectedCat === '__new__'
         ? els.deedNewCategoryInput.value.trim()
         : selectedCat.trim();
+      const unit = els.deedUnitInput.value.trim();
+      const placeholder = els.deedPlaceholderInput.value.trim();
+
+      if (
+        Store.hasDangerousFormulaPrefix(name) ||
+        Store.hasDangerousFormulaPrefix(category) ||
+        Store.hasDangerousFormulaPrefix(unit) ||
+        Store.hasDangerousFormulaPrefix(placeholder)
+      ) {
+        showToast('欄位開頭不可為 =、+、-、@ 等公式符號，請調整後再儲存', 'error', 3000);
+        return;
+      }
 
       const mode = document.querySelector('input[name="deedMode"]:checked')?.value || 'boolean';
       const quickSteps = els.deedQuickStepsInput.value
@@ -1147,9 +1182,9 @@
         category,
         startDate: els.deedStartDateInput.value.trim(),
         mode,
-        unit: els.deedUnitInput.value.trim(),
+        unit,
         quickSteps,
-        placeholder: els.deedPlaceholderInput.value.trim()
+        placeholder
       };
 
       const editId = els.deedEditId.value;
@@ -1365,33 +1400,58 @@
       Store.pullIfStale(15000);
     });
 
-    // GAS 設定
+    // GAS 設定（僅允許輸入純 GAS 部署作業 ID＋存取密碼）
     els.gasIdInput.addEventListener('input', updateGasPreviewText);
 
     els.saveGasBtn.addEventListener('click', async () => {
-      const raw = els.gasIdInput.value.trim();
-      Store.updateSettings({ gasId: raw });
+      const rawId = els.gasIdInput.value.trim();
+      const token = (els.gasTokenInput ? els.gasTokenInput.value : '').trim();
+
+      if (rawId && !Store.isValidGasId(rawId)) {
+        updateGasPreviewText();
+        showToast('請只輸入 GAS 部署作業 ID（例如 AKfycb...），請勿貼入網址', 'error', 3600);
+        return;
+      }
+
+      Store.updateSettings({ gasId: rawId, apiToken: token });
       updateGasPreviewText();
-      if (!raw) {
+      if (!rawId) {
         showToast('已清除 GAS 設定，切換為本機離線模式');
         return;
       }
+      if (!token) {
+        showToast('請輸入存取密碼（對應 GAS 指令碼屬性 API_SECRET）', 'error', 3600);
+        if (els.gasTokenInput) els.gasTokenInput.focus();
+        return;
+      }
+
       els.saveGasBtn.disabled = true;
       els.saveGasBtn.textContent = '連線測試中…';
       try {
         const res = await Store.pullFromCloud();
         if (res.ok) {
-          showToast('GAS 連線成功！已與 Google Sheet 完成同步', 'success', 3200);
+          showToast('GAS 連線驗證成功！已與 Google Sheet 完成同步', 'success', 3200);
           renderSettingsView();
           updateSidebarSummary();
         } else {
-          showToast(`連線失敗，請確認 GAS ID 與部署權限（${res.error}）`, 'error', 4200);
+          showToast(`連線失敗：${res.error}`, 'error', 4600);
         }
       } finally {
         els.saveGasBtn.disabled = false;
         els.saveGasBtn.textContent = '儲存並測試連線';
       }
     });
+
+    // 清除本機快取資料（登出，適合公用電腦使用完畢後執行）
+    if (els.clearLocalDataBtn) {
+      els.clearLocalDataBtn.addEventListener('click', () => {
+        if (confirm('確定要清除此瀏覽器的所有本機資料、GAS ID 與存取密碼嗎？\n（Google Sheet 雲端資料不受影響，適合在公用電腦使用完畢後登出清除）')) {
+          Store.clearAllLocalData();
+          showToast('已清除此裝置的本機資料並登出', 'success', 2000);
+          setTimeout(() => window.location.reload(), 600);
+        }
+      });
+    }
 
     els.pullCloudBtn.addEventListener('click', async () => {
       const res = await Store.pullFromCloud();

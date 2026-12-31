@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/style.css?v=1.4.0">
+  <link rel="stylesheet" href="./css/style.css?v=1.5.0">
 </head>
 <body data-theme="light" data-layout="auto">
   <div class="app-shell">
@@ -23,7 +23,7 @@
       <div class="sidebar-brand">
         <div class="brand-seal" aria-hidden="true">善</div>
         <div class="brand-text">
-          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.4.0</span></h1>
+          <h1 class="brand-title">善行日誌 <span class="version-badge" id="desktopVersionBadge">v1.5.0</span></h1>
           <p class="brand-sub">每日隨喜打卡・雲端報表</p>
         </div>
       </div>
@@ -81,7 +81,7 @@
       <div class="mobile-brand">
         <div class="brand-seal sm" aria-hidden="true">善</div>
         <div>
-          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.4.0</span></span>
+          <span class="mobile-brand-title">善行日誌 <span class="version-badge sm" id="mobileVersionBadge">v1.5.0</span></span>
           <span class="mobile-brand-sub" id="mobileHeaderSub">每日打卡</span>
         </div>
       </div>
@@ -142,7 +142,6 @@
           <div class="journal-header">
             <div class="journal-title-group">
               <h2 class="journal-title">隨喜筆記・心情與善行紀錄</h2>
-              <p class="journal-subtitle">自由輸入今日的心情、感受、觀功念恩或額外做的善行（獨立儲存於「心情筆記」工作表）</p>
             </div>
             <span class="journal-save-badge" id="journalSaveStatus">自動儲存</span>
           </div>
@@ -265,20 +264,33 @@
               <div class="panel-header">
                 <div>
                   <h2 class="panel-title">Google Sheet 雲端同步（GAS 設定）</h2>
-                  <p class="panel-desc">貼入 Google Apps Script 的部署 ID 或完整 /exec 網址，即可自動記錄到試算表並一鍵產生月／年統計表格。</p>
+                  <p class="panel-desc">輸入 GAS 部署作業 ID 與您在 GAS 設定的存取密碼（API_SECRET），即可安全同步資料並一鍵產生月／年報表。</p>
                 </div>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="gasIdInput">GAS 部署 ID 或 Web App 網址</label>
+                <label class="form-label" for="gasIdInput">GAS 部署作業 ID（僅允許輸入 ID）</label>
                 <input
                   type="text"
                   id="gasIdInput"
                   class="form-input"
-                  placeholder="例：AKfycbx... 或 https://script.google.com/macros/s/.../exec"
+                  placeholder="例：AKfycbx...（請勿貼入完整網址）"
                   autocomplete="off"
+                  spellcheck="false"
                 >
                 <p class="form-help" id="gasUrlPreview">未設定（目前僅儲存於此瀏覽器本機）</p>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="gasTokenInput">存取密碼（對應 GAS 指令碼屬性 API_SECRET）</label>
+                <input
+                  type="password"
+                  id="gasTokenInput"
+                  class="form-input"
+                  placeholder="請輸入您在 GAS 設定的 API_SECRET 密碼"
+                  autocomplete="off"
+                >
+                <p class="form-help">為保護您的個人筆記與資料安全，v1.5 起所有讀寫皆需通過存取密碼驗證。</p>
               </div>
 
               <div class="btn-row">
@@ -293,31 +305,30 @@
               </div>
 
               <details class="gas-guide-details">
-                <summary>如何取得 GAS ID？（3 步驟快速部署教學）</summary>
+                <summary>如何取得 GAS ID 與設定存取密碼？（4 步驟教學）</summary>
                 <ol class="gas-guide-steps">
                   <li>開啟您的 Google 試算表，點選上方選單「<strong>擴充功能 → Apps Script</strong>」。</li>
                   <li>將本專案內 <code>gas/Code.gs</code> 的完整程式碼貼入編輯器並儲存（Ctrl+S）。</li>
-                  <li>點右上角「<strong>部署 → 新增部署作業</strong>」，類型選「<strong>網路應用程式</strong>」，執行身分選「<strong>我</strong>」、存取權限選「<strong>所有人</strong>」，按「部署」並完成授權。</li>
-                  <li>複製畫面顯示的「<strong>部署作業 ID</strong>」（或整串 <code>/exec</code> 網址）貼到上方欄位，按「儲存並測試連線」即可！</li>
+                  <li>點左側齒輪「<strong>專案設定 → 指令碼屬性 → 新增指令碼屬性</strong>」，屬性名稱填 <code>API_SECRET</code>，值填一組您自訂的存取密碼並儲存。</li>
+                  <li>點右上角「<strong>部署 → 新增部署作業</strong>」（更新則選「管理部署作業 → 編輯 → 建立新版本」），類型選「<strong>網路應用程式</strong>」（執行身分：我；存取權限：所有人），複製「<strong>部署作業 ID</strong>」與密碼貼到上方即可！</li>
                 </ol>
               </details>
 
               <details class="gas-guide-details">
-                <summary>跨模組自動打卡 API（供背書等其他系統連動呼叫）</summary>
+                <summary>跨模組自動打卡 API（限 POST＋密碼驗證）</summary>
                 <div class="gas-guide-steps" style="padding-left:0;list-style:none;">
-                  <p style="margin:6px 0;">其他系統（例如背書打卡模組）只需對同一個 GAS 網址送出 <code>POST</code>（<code>action: "external_checkin"</code>）或 <code>GET</code>，即可自動幫對應的善行打卡：</p>
-                  <pre style="margin:8px 0;padding:10px;border-radius:8px;background:var(--bg-subtle);overflow-x:auto;font-size:11.5px;line-height:1.5;">POST &lt;您的 GAS /exec 網址&gt;
+                  <p style="margin:6px 0;">其他系統（如背書打卡工具或 iOS 捷徑）請統一使用 <code>POST</code> 並帶入 <code>token</code>：</p>
+                  <pre style="margin:8px 0;padding:10px;border-radius:8px;background:var(--bg-subtle);overflow-x:auto;font-size:11.5px;line-height:1.5;">POST https://script.google.com/macros/s/&lt;GAS_ID&gt;/exec
 Content-Type: text/plain;charset=utf-8
 
 {
   "action": "external_checkin",
+  "token": "&lt;您的 API_SECRET 密碼&gt;",
   "source": "recite-tracker",
-  "date": "2026-12-29",
+  "date": "2026-12-31",
   "deed_name": "背書",
-  "value": "廣論 3-1",
-  "merge_mode": "append"
+  "value": true
 }</pre>
-                  <p style="margin:4px 0;font-size:12px;">支援以 <code>deed_name</code>（如「背書」）或 <code>deed_id</code> 指定項目，也支援 <code>items</code> 陣列一次打多項與重複防呆去重；完整範例請見專案 <code>README.md</code>。</p>
                 </div>
               </details>
             </div>
@@ -356,13 +367,13 @@ Content-Type: text/plain;charset=utf-8
               <div class="version-info-box">
                 <div class="version-info-row">
                   <span>網站前端版本</span>
-                  <strong id="settingsAppVersion">v1.4.0</strong>
+                  <strong id="settingsAppVersion">v1.5.0</strong>
                 </div>
                 <div class="version-info-row">
                   <span>GAS 後端版本</span>
                   <strong id="settingsGasVersion">尚未連線</strong>
                 </div>
-                <p class="version-warn hidden" id="gasVersionWarn">⚠️ 您的 GAS 後端版本較舊，請更新試算表的 <code>Code.gs</code> 並重新部署「建立新版本」，以同步儲存善行「開始統計日期」。</p>
+                <p class="version-warn hidden" id="gasVersionWarn">⚠️ 您的 GAS 後端版本較舊，請更新試算表的 <code>Code.gs</code>（v1.5）、設定 <code>API_SECRET</code> 密碼並重新部署「建立新版本」。</p>
               </div>
               <div class="btn-row" style="margin-top:12px;">
                 <button type="button" class="btn btn-outline btn-sm" id="checkUpdateBtn">檢查更新／強制重整</button>
@@ -371,6 +382,7 @@ Content-Type: text/plain;charset=utf-8
                   匯入 JSON 還原
                   <input type="file" id="importJsonInput" accept="application/json" class="hidden">
                 </label>
+                <button type="button" class="btn btn-ghost-danger btn-sm" id="clearLocalDataBtn">清除本機資料（登出）</button>
               </div>
             </div>
           </div>
@@ -487,7 +499,7 @@ Content-Type: text/plain;charset=utf-8
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./js/store.js?v=1.4.0"></script>
-  <script src="./js/app.js?v=1.4.0"></script>
+  <script src="./js/store.js?v=1.5.0"></script>
+  <script src="./js/app.js?v=1.5.0"></script>
 </body>
 </html>

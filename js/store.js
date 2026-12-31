@@ -2,10 +2,12 @@
  * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
-  const APP_VERSION = 'v1.4.0';
+  const APP_VERSION = 'v1.5.0';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const PENDING_KEY = 'good_deeds_pending_patches_v1';
   const SYNC_DEBOUNCE_MS = 1600;
+  const GAS_ID_REGEX = /^[A-Za-z0-9_-]{20,120}$/;
+  const FORMULA_PREFIX_REGEX = /^\s*[=+\-@\t\r]/;
 
   const WEEKDAYS_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
   const MONTHS_ZH = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
@@ -51,12 +53,34 @@ window.GoodDeedsStore = (() => {
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  function isValidGasId(raw) {
+    return GAS_ID_REGEX.test(String(raw || '').trim());
+  }
+
+  /**
+   * 僅允許合法的 GAS 部署作業 ID（禁止輸入任意外部網址，防止資料誤傳）
+   */
   function normalizeGasUrl(raw) {
     const val = String(raw || '').trim();
     if (!val) return '';
-    if (/^https?:\/\//i.test(val)) return val;
-    const cleanId = val.replace(/^\/+|\/+$/g, '');
-    return `https://script.google.com/macros/s/${cleanId}/exec`;
+    if (!GAS_ID_REGEX.test(val)) return '';
+    return `https://script.google.com/macros/s/${val}/exec`;
+  }
+
+  function hasDangerousFormulaPrefix(str) {
+    return FORMULA_PREFIX_REGEX.test(String(str ?? ''));
+  }
+
+  function stripDangerousFormulaPrefix(str) {
+    let s = String(str ?? '');
+    while (FORMULA_PREFIX_REGEX.test(s)) {
+      s = s.replace(/^(\s*)[=+\-@\t\r]+/, '$1');
+    }
+    return s;
+  }
+
+  function isSafeSpreadsheetUrl(url) {
+    return /^https:\/\/docs\.google\.com\/spreadsheets\//i.test(String(url || '').trim());
   }
 
   function createDefaultState() {
@@ -66,6 +90,7 @@ window.GoodDeedsStore = (() => {
       records: {}, // 'YYYY-MM-DD' -> { entries, journal, updatedAt, deedSnapshot }
       settings: {
         gasId: '',
+        apiToken: '',
         theme: 'light',
         layout: 'auto'
       }
@@ -157,6 +182,21 @@ window.GoodDeedsStore = (() => {
 
   function getGasUrl() {
     return normalizeGasUrl(state.settings.gasId);
+  }
+
+  function getApiToken() {
+    return String(state.settings.apiToken || '').trim();
+  }
+
+  function clearAllLocalData() {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(PENDING_KEY);
+    } catch (_) {}
+    state = createDefaultState();
+    pending = { deedsDirty: false, dates: {} };
+    cloudGasVersion = '';
+    emitSync('offline', '離線本機');
   }
 
   function getCloudGasVersion() {
@@ -947,6 +987,7 @@ window.GoodDeedsStore = (() => {
     try {
       const body = {
         action: 'sync',
+        token: getApiToken(),
         deeds: sendDeeds ? getDeeds({ includeArchived: true }) : null,
         records: recordsPayload
       };
@@ -1016,6 +1057,7 @@ window.GoodDeedsStore = (() => {
       });
       const body = {
         action: 'full_sync',
+        token: getApiToken(),
         deeds: getDeeds({ includeArchived: true }),
         records: recordsPayload
       };
@@ -1047,11 +1089,18 @@ window.GoodDeedsStore = (() => {
 
   async function pullFromCloud({ silent = false } = {}) {
     const url = getGasUrl();
-    if (!url) return { ok: false, error: '請先設定 GAS ID' };
+    if (!url) return { ok: false, error: '請先設定正確的 GAS 部署 ID' };
     if (!silent) emitSync('syncing', '讀取雲端中…');
     try {
-      const sep = url.includes('?') ? '&' : '?';
-      const res = await fetch(`${url}${sep}action=pull&t=${Date.now()}`, { cache: 'no-store' });
+      // v1.5 起一律使用 POST 並在 Body 傳遞存取密碼，避免金鑰留在 URL 紀錄
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'pull',
+          token: getApiToken()
+        })
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '讀取雲端失敗');
@@ -1129,6 +1178,7 @@ window.GoodDeedsStore = (() => {
     try {
       const payload = {
         action: 'generate_monthly_sheet',
+        token: getApiToken(),
         year,
         month,
         deeds: stats.deeds.map((d) => ({
@@ -1173,6 +1223,7 @@ window.GoodDeedsStore = (() => {
     try {
       const payload = {
         action: 'generate_annual_sheet',
+        token: getApiToken(),
         year,
         deeds: stats.deeds.map((d) => ({
           id: d.id,
@@ -1227,7 +1278,8 @@ window.GoodDeedsStore = (() => {
 
   function exportStatsCsv(mode, year, month) {
     const escapeCsv = (val) => {
-      const s = String(val ?? '');
+      let s = String(val ?? '');
+      if (FORMULA_PREFIX_REGEX.test(s)) s = "'" + s;
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
 
@@ -1267,10 +1319,16 @@ window.GoodDeedsStore = (() => {
     getLocalDateStr,
     parseDateStr,
     shiftDateStr,
+    isValidGasId,
     normalizeGasUrl,
+    hasDangerousFormulaPrefix,
+    stripDangerousFormulaPrefix,
+    isSafeSpreadsheetUrl,
+    clearAllLocalData,
     setSyncListener,
     setRemoteMergeListener,
     getGasUrl,
+    getApiToken,
     getCloudGasVersion,
     getSettings,
     updateSettings,
