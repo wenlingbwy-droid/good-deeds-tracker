@@ -2,7 +2,7 @@
  * 善行日誌 — 資料狀態管理、LocalStorage 持久化、欄位級防呆合併同步、善行封存與歷史快照
  */
 window.GoodDeedsStore = (() => {
-  const APP_VERSION = 'v1.3.2';
+  const APP_VERSION = 'v1.4.0';
   const STORAGE_KEY = 'good_deeds_tracker_v1';
   const PENDING_KEY = 'good_deeds_pending_patches_v1';
   const SYNC_DEBOUNCE_MS = 1600;
@@ -33,6 +33,18 @@ window.GoodDeedsStore = (() => {
     const d = parseDateStr(dateStr);
     d.setDate(d.getDate() + offsetDays);
     return getLocalDateStr(d);
+  }
+
+  function daysBetweenInclusive(startStr, endStr) {
+    if (!startStr || !endStr || startStr > endStr) return 0;
+    const s = parseDateStr(startStr);
+    const e = parseDateStr(endStr);
+    return Math.round((e - s) / 86400000) + 1;
+  }
+
+  function cleanDateStr(raw) {
+    const s = String(raw || '').trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
   }
 
   function formatTimeHHMM(d = new Date()) {
@@ -73,7 +85,8 @@ window.GoodDeedsStore = (() => {
           ? parsed.deeds.map((d) => ({
               ...d,
               archived: Boolean(d.archived),
-              archivedAt: d.archivedAt || ''
+              archivedAt: d.archivedAt || '',
+              startDate: cleanDateStr(d.startDate)
             }))
           : [],
         records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
@@ -216,6 +229,10 @@ window.GoodDeedsStore = (() => {
     const quickSteps = Array.isArray(data.quickSteps)
       ? data.quickSteps.map(Number).filter((n) => Number.isFinite(n) && n > 0)
       : [];
+    // 新建立善行預設以「今日」為開始統計日期，避免影響過去的完成率；若明確傳空字串則不限起始日
+    const startDate = data.startDate !== undefined
+      ? cleanDateStr(data.startDate)
+      : getLocalDateStr();
     const newDeed = {
       id,
       name: String(data.name || '').trim(),
@@ -227,6 +244,7 @@ window.GoodDeedsStore = (() => {
       active: true,
       archived: false,
       archivedAt: '',
+      startDate,
       sortOrder: state.deeds.length + 1
     };
     state.deeds.push(newDeed);
@@ -253,7 +271,8 @@ window.GoodDeedsStore = (() => {
       unit: mode === 'count' ? (data.unit !== undefined ? String(data.unit).trim() : prev.unit) : '',
       quickSteps: mode === 'count' ? quickSteps : [],
       placeholder: mode === 'text' ? (data.placeholder !== undefined ? String(data.placeholder).trim() : prev.placeholder) : '',
-      active: data.active !== undefined ? Boolean(data.active) : prev.active
+      active: data.active !== undefined ? Boolean(data.active) : prev.active,
+      startDate: data.startDate !== undefined ? cleanDateStr(data.startDate) : cleanDateStr(prev.startDate)
     };
     saveLocal();
     markDeedsDirty();
@@ -514,37 +533,71 @@ window.GoodDeedsStore = (() => {
     return streak;
   }
 
-  // ==================== 歷史統計善行解析（自動納入該期間有紀錄的已封存／已刪除善行） ====================
-  function resolveDeedsForPeriod(dateStrList) {
-    const activeDeeds = getDeeds({ onlyActive: true });
-    const includedIds = new Set(activeDeeds.map((d) => d.id));
-    const historicalExtras = [];
+  /**
+   * 取得指定日期應顯示與納入分母的善行清單：
+   * - 排除 startDate 晚於該日期、且該日期並無打卡紀錄的新增善行，避免回看過去日期時拉低當日完成率
+   */
+  function getDeedsForDate(dateStr) {
+    const rec = getDayRecord(dateStr);
+    return getDeeds({ onlyActive: true }).filter((d) => {
+      if (!d.startDate || d.startDate <= dateStr) return true;
+      return isEntryDone(d, rec.entries[d.id]);
+    });
+  }
 
-    // 掃描該期間所有紀錄，找出「不在目前啟用清單中，但該期間確實有打卡紀錄」的善行
-    const foundExtraIds = new Map(); // id -> fallback snapshot
+  // ==================== 歷史統計善行解析（依開始統計日期與封存日期精準過濾） ====================
+  function resolveDeedsForPeriod(dateStrList) {
+    const periodStart = dateStrList[0] || '';
+    const periodEnd = dateStrList[dateStrList.length - 1] || '';
+
+    // 1. 掃描該期間所有有打卡紀錄的 deedId
+    const recordedIds = new Set();
     dateStrList.forEach((dateStr) => {
       const rec = state.records[dateStr];
       if (!rec || !rec.entries) return;
       Object.keys(rec.entries).forEach((deedId) => {
-        if (includedIds.has(deedId)) return;
         const known = getDeedById(deedId);
         const snap = rec.deedSnapshot?.[deedId];
         const meta = known || snap || { name: deedId, category: '歷史封存', mode: 'text', unit: '' };
         if (isEntryDone(meta, rec.entries[deedId])) {
-          if (!foundExtraIds.has(deedId)) {
-            foundExtraIds.set(deedId, known ? { ...known, isHistorical: true } : {
-              id: deedId,
-              name: snap?.name || `已移除善行(${deedId.slice(-4)})`,
-              category: snap?.category || '歷史善行',
-              mode: snap?.mode || (typeof rec.entries[deedId] === 'number' ? 'count' : rec.entries[deedId] === true ? 'boolean' : 'text'),
-              unit: snap?.unit || '',
-              active: false,
-              archived: true,
-              isHistorical: true,
-              sortOrder: 9999
-            });
-          }
+          recordedIds.add(deedId);
         }
+      });
+    });
+
+    // 2. 啟用中的善行：只納入「開始統計日期 <= 該期間結束日」或「該期間確實有打卡紀錄」的善行
+    //    避免新建善行出現在建立之前的歷史月份／年度，拉低過往完成率
+    const activeDeeds = getDeeds({ onlyActive: true }).filter((d) => {
+      if (recordedIds.has(d.id)) return true;
+      if (d.startDate && periodEnd && d.startDate > periodEnd) return false;
+      return true;
+    });
+    const includedIds = new Set(activeDeeds.map((d) => d.id));
+    const historicalExtras = [];
+
+    // 3. 補上該期間有紀錄、但目前已暫停／封存／刪除的善行
+    const foundExtraIds = new Map();
+    dateStrList.forEach((dateStr) => {
+      const rec = state.records[dateStr];
+      if (!rec || !rec.entries) return;
+      Object.keys(rec.entries).forEach((deedId) => {
+        if (includedIds.has(deedId) || !recordedIds.has(deedId)) return;
+        if (foundExtraIds.has(deedId)) return;
+        const known = getDeedById(deedId);
+        const snap = rec.deedSnapshot?.[deedId];
+        foundExtraIds.set(deedId, known ? { ...known, isHistorical: true } : {
+          id: deedId,
+          name: snap?.name || `已移除善行(${deedId.slice(-4)})`,
+          category: snap?.category || '歷史善行',
+          mode: snap?.mode || (typeof rec.entries[deedId] === 'number' ? 'count' : rec.entries[deedId] === true ? 'boolean' : 'text'),
+          unit: snap?.unit || '',
+          active: false,
+          archived: true,
+          archivedAt: '',
+          startDate: periodStart,
+          isHistorical: true,
+          sortOrder: 9999
+        });
       });
     });
 
@@ -554,6 +607,41 @@ window.GoodDeedsStore = (() => {
     return [...activeDeeds, ...historicalExtras];
   }
 
+  /**
+   * 計算某善行在指定月份的「應打卡天數（eligibleDays）」：
+   * - 若於月中才建立（startDate 落在該月中），僅從 startDate 起算（若使用者有提前補登則自動涵蓋）
+   * - 若於月中封存（archivedAt 落在該月中），僅算至封存當日（若有更晚紀錄則自動涵蓋）
+   */
+  function computeDeedMonthWindow(deed, monthStart, monthEnd, recordedDateList) {
+    let effStart = monthStart;
+    if (deed.startDate && deed.startDate > monthStart) {
+      effStart = deed.startDate > monthEnd ? monthEnd : deed.startDate;
+    }
+
+    let effEnd = monthEnd;
+    const archDate = deed.archived && deed.archivedAt ? cleanDateStr(deed.archivedAt) : '';
+    if (archDate && archDate < monthEnd) {
+      effEnd = archDate < monthStart ? monthStart : archDate;
+    }
+
+    // 若使用者有在起訖區間外補登資料，自動擴展計算區間確保完成率精準且不超過 100%
+    if (recordedDateList && recordedDateList.length > 0) {
+      const earliest = recordedDateList[0];
+      const latest = recordedDateList[recordedDateList.length - 1];
+      if (earliest < effStart) effStart = earliest;
+      if (latest > effEnd) effEnd = latest;
+    }
+
+    if (effStart > effEnd) {
+      return { effStart, effEnd, eligibleDays: recordedDateList ? recordedDateList.length : 0 };
+    }
+    return {
+      effStart,
+      effEnd,
+      eligibleDays: daysBetweenInclusive(effStart, effEnd)
+    };
+  }
+
   // ==================== 月／年統計計算 ====================
   function computeMonthlyStats(year, month) {
     const daysInMonth = new Date(year, month, 0).getDate();
@@ -561,14 +649,21 @@ window.GoodDeedsStore = (() => {
     for (let day = 1; day <= daysInMonth; day += 1) {
       dateStrList.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
     }
+    const monthStart = dateStrList[0];
+    const monthEnd = dateStrList[dateStrList.length - 1];
 
     const deeds = resolveDeedsForPeriod(dateStrList);
     const days = [];
     const deedStats = deeds.map((deed) => ({
       deed,
       doneDays: 0,
+      eligibleDays: daysInMonth,
+      effStart: monthStart,
+      effEnd: monthEnd,
+      completionRate: 0,
       totalValue: 0,
-      textItems: []
+      textItems: [],
+      recordedDates: []
     }));
 
     let checkedInDays = 0;
@@ -591,6 +686,7 @@ window.GoodDeedsStore = (() => {
         if (done) {
           dayDoneCount += 1;
           ds.doneDays += 1;
+          ds.recordedDates.push(dateStr);
           if (ds.deed.mode === 'count') {
             const num = Number(raw) || 0;
             ds.totalValue += num;
@@ -634,8 +730,22 @@ window.GoodDeedsStore = (() => {
       });
     }
 
+    // 依每項善行的有效期間（startDate～archivedAt）精準計算完成率
+    let totalEligibleSlots = 0;
+    deedStats.forEach((ds) => {
+      const win = computeDeedMonthWindow(ds.deed, monthStart, monthEnd, ds.recordedDates);
+      ds.effStart = win.effStart;
+      ds.effEnd = win.effEnd;
+      ds.eligibleDays = Math.max(ds.doneDays, win.eligibleDays);
+      ds.completionRate = ds.eligibleDays > 0 ? Math.round((ds.doneDays / ds.eligibleDays) * 100) : 0;
+      totalEligibleSlots += ds.eligibleDays;
+    });
+
+    const overallCompletionRate = totalEligibleSlots > 0
+      ? Math.round((totalChecks / totalEligibleSlots) * 100)
+      : 0;
     const avgPerActiveDay = checkedInDays > 0 ? (totalChecks / checkedInDays).toFixed(1) : '0.0';
-    const topDeed = [...deedStats].sort((a, b) => b.doneDays - a.doneDays)[0] || null;
+    const topDeed = [...deedStats].sort((a, b) => b.doneDays - a.doneDays || b.completionRate - a.completionRate)[0] || null;
 
     return {
       year,
@@ -646,6 +756,8 @@ window.GoodDeedsStore = (() => {
       deedStats,
       checkedInDays,
       totalChecks,
+      totalEligibleSlots,
+      overallCompletionRate,
       avgPerActiveDay,
       topDeed: topDeed && topDeed.doneDays > 0 ? topDeed : null,
       journals
@@ -958,6 +1070,7 @@ window.GoodDeedsStore = (() => {
           placeholder: String(d.placeholder || ''),
           archived: Boolean(d.archived),
           archivedAt: String(d.archivedAt || ''),
+          startDate: cleanDateStr(d.startDate),
           active: !d.archived && d.active !== false && d.active !== 'false' && d.active !== 'FALSE',
           sortOrder: Number(d.sortOrder) || idx + 1
         }));
@@ -1162,6 +1275,7 @@ window.GoodDeedsStore = (() => {
     getSettings,
     updateSettings,
     getDeeds,
+    getDeedsForDate,
     getArchivedDeeds,
     getCategories,
     getDeedById,

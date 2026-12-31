@@ -103,6 +103,7 @@
     deedNameInput: $('#deedNameInput'),
     deedCategorySelect: $('#deedCategorySelect'),
     deedNewCategoryInput: $('#deedNewCategoryInput'),
+    deedStartDateInput: $('#deedStartDateInput'),
     deedCountOptions: $('#deedCountOptions'),
     deedUnitInput: $('#deedUnitInput'),
     deedQuickStepsInput: $('#deedQuickStepsInput'),
@@ -180,7 +181,7 @@
       } else if (gVer) {
         els.settingsGasVersion.textContent = `v${gVer}`;
         const numVer = parseFloat(gVer);
-        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.3);
+        els.gasVersionWarn.classList.toggle('hidden', !Number.isFinite(numVer) || numVer >= 1.4);
       } else {
         els.settingsGasVersion.textContent = '尚未偵測（請測試連線）';
         els.gasVersionWarn.classList.add('hidden');
@@ -214,9 +215,9 @@
   // ==================== 側邊欄摘要更新 ====================
   function updateSidebarSummary() {
     const todayStr = Store.getLocalDateStr();
-    const activeDeeds = Store.getDeeds({ onlyActive: true });
-    const todayDone = Store.getDayDoneCount(todayStr, activeDeeds);
-    const total = activeDeeds.length;
+    const todayDeeds = Store.getDeedsForDate(todayStr);
+    const todayDone = Store.getDayDoneCount(todayStr, todayDeeds);
+    const total = todayDeeds.length;
     const pct = total > 0 ? Math.round((todayDone / total) * 100) : 0;
     const streak = Store.getCurrentStreak(todayStr);
 
@@ -231,9 +232,9 @@
 
   // ==================== VIEW 1: 每日打卡 ====================
   function updateCheckinProgressOnly() {
-    const activeDeeds = Store.getDeeds({ onlyActive: true });
-    const done = Store.getDayDoneCount(ui.selectedDate, activeDeeds);
-    const total = activeDeeds.length;
+    const dateDeeds = Store.getDeedsForDate(ui.selectedDate);
+    const done = Store.getDayDoneCount(ui.selectedDate, dateDeeds);
+    const total = dateDeeds.length;
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
     const streak = Store.getCurrentStreak();
 
@@ -256,7 +257,7 @@
     els.checkinDatePicker.value = ui.selectedDate;
     els.jumpTodayBtn.classList.toggle('hidden', ui.selectedDate === todayStr);
 
-    const activeDeeds = Store.getDeeds({ onlyActive: true });
+    const activeDeeds = Store.getDeedsForDate(ui.selectedDate);
     const rec = Store.getDayRecord(ui.selectedDate);
 
     // 收集分類
@@ -441,7 +442,7 @@
       <div class="kpi-card">
         <div class="kpi-label">累計善行完成項次</div>
         <div class="kpi-value">${stats.totalChecks}</div>
-        <div class="kpi-sub">進度筆記有填寫即計 1 項</div>
+        <div class="kpi-sub">有效期間達成率 ${stats.overallCompletionRate}%</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">打卡日均完成</div>
@@ -455,21 +456,33 @@
       </div>
     `;
 
-    // Horizontal Bars
+    // Horizontal Bars（依每項善行有效期間 eligibleDays 精準計算完成率）
     els.statsChartTitle.textContent = `${stats.year}年${stats.month}月 各項善行統計`;
-    els.statsChartHint.textContent = '完成打卡與進度筆記統計天數；次數累計同時呈現總數與天數';
+    els.statsChartHint.textContent = '新建立或月中封存的善行僅計算其有效期間，不拉低完成率';
 
     if (stats.deedStats.length === 0) {
-      els.statsBarsContainer.innerHTML = '<div class="empty-state">尚無固定善行項目</div>';
+      els.statsBarsContainer.innerHTML = '<div class="empty-state">此月份尚無對應的固定善行項目</div>';
     } else {
       els.statsBarsContainer.innerHTML = stats.deedStats
         .map((ds) => {
-          const pct = Math.round((ds.doneDays / stats.daysInMonth) * 100);
-          let valLabel = `${ds.doneDays} 天 (${pct}%)`;
+          const pct = ds.completionRate;
+          const isPartialWindow = ds.eligibleDays < stats.daysInMonth;
+          const shortStart = ds.effStart ? `${Number(ds.effStart.slice(5, 7))}/${Number(ds.effStart.slice(8, 10))}` : '';
+          const windowTag = isPartialWindow && ds.deed.startDate && ds.deed.startDate > `${stats.year}-${String(stats.month).padStart(2, '0')}-01`
+            ? `<span class="mode-tag archived">${shortStart} 起</span>`
+            : '';
+
+          let valLabel = isPartialWindow
+            ? `${ds.doneDays} / ${ds.eligibleDays} 天 (${pct}%)`
+            : `${ds.doneDays} 天 (${pct}%)`;
           if (ds.deed.mode === 'count') {
-            valLabel = `${ds.totalValue.toLocaleString()}${escapeHtml(ds.deed.unit || '次')}（${ds.doneDays} 天）`;
+            valLabel = isPartialWindow
+              ? `${ds.totalValue.toLocaleString()}${escapeHtml(ds.deed.unit || '次')}（${ds.doneDays}/${ds.eligibleDays} 天・${pct}%）`
+              : `${ds.totalValue.toLocaleString()}${escapeHtml(ds.deed.unit || '次')}（${ds.doneDays} 天）`;
           } else if (ds.deed.mode === 'text') {
-            valLabel = `${ds.doneDays} 天已記錄`;
+            valLabel = isPartialWindow
+              ? `${ds.doneDays} / ${ds.eligibleDays} 天 (${pct}%)`
+              : `${ds.doneDays} 天已記錄 (${pct}%)`;
           }
           return `
             <div class="stat-bar-item">
@@ -477,6 +490,7 @@
                 <span class="stat-bar-name">
                   ${escapeHtml(ds.deed.name)}
                   <span class="mode-tag ${ds.deed.mode}">${ds.deed.mode === 'boolean' ? '打卡' : ds.deed.mode === 'count' ? '累計' : '進度'}</span>
+                  ${windowTag}
                   ${ds.deed.archived || ds.deed.isHistorical ? '<span class="mode-tag archived">已封存</span>' : ''}
                 </span>
                 <span class="stat-bar-val">${valLabel}</span>
@@ -645,6 +659,7 @@
                 <span>${escapeHtml(d.name)}</span>
                 ${d.category ? `<span class="setting-deed-cat">${escapeHtml(d.category)}</span>` : ''}
                 <span class="mode-tag ${d.mode}">${modeName[d.mode] || '完成打卡'}</span>
+                ${d.startDate ? `<span class="setting-deed-cat">${escapeHtml(d.startDate)} 起</span>` : ''}
                 ${d.active === false ? '<span class="setting-deed-cat">暫停中</span>' : ''}
               </div>
             </div>
@@ -735,6 +750,7 @@
       els.deedEditId.value = deed.id;
       els.deedNameInput.value = deed.name;
       populateCategorySelect(deed.category || '');
+      els.deedStartDateInput.value = deed.startDate || '';
       const radio = document.querySelector(`input[name="deedMode"][value="${deed.mode}"]`);
       if (radio) radio.checked = true;
       els.deedUnitInput.value = deed.unit || '';
@@ -744,7 +760,9 @@
       els.deedModalTitle.textContent = '新增固定善行';
       els.deedEditId.value = '';
       populateCategorySelect('');
-      // 新增善行預設為「有做／沒做」(boolean)
+      // 新建立善行預設「開始統計日期」為今天，避免拉低過去完成率
+      els.deedStartDateInput.value = Store.getLocalDateStr();
+      // 新增善行預設為「完成打卡」(boolean)
       const defaultRadio = document.querySelector('input[name="deedMode"][value="boolean"]');
       if (defaultRadio) defaultRadio.checked = true;
       els.deedQuickStepsInput.value = '1,10,50';
@@ -1127,6 +1145,7 @@
       const payload = {
         name,
         category,
+        startDate: els.deedStartDateInput.value.trim(),
         mode,
         unit: els.deedUnitInput.value.trim(),
         quickSteps,

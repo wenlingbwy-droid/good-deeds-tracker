@@ -1,11 +1,10 @@
 /**
- * 善行日誌・每日打卡與統計 — Google Apps Script 後端 API（v1.3）
+ * 善行日誌・每日打卡與統計 — Google Apps Script 後端 API（v1.4）
  *
- * 更新內容（v1.3）：
- * 1. 【獨立筆記工作表】新增專用的「心情筆記」工作表（欄位：日期、星期、心情／善行筆記、更新時間），
- *    筆記與心情紀錄不再混在 Daily_Records 打卡表中，方便直接在試算表舒適閱讀。
- * 2. 【純淨月報表】產生的月報表（如 `2026年12月`）移除筆記欄，完全聚焦於每日善行打卡與統計。
- * 3. 保留 v1.2 欄位級防呆合併同步（多裝置同時打卡不互蓋）、善行封存與名稱快照、以及跨模組自動打卡 API。
+ * 更新內容（v1.4）：
+ * 1. 【善行開始統計日期】`Config_Deeds` 新增 `start_date` 欄位（YYYY-MM-DD），
+ *    新建立善行自動記錄開始日期，避免影響建立前的歷史完成率與過往報表。
+ * 2. 保留 v1.3 獨立「心情筆記」工作表、純淨月報表、多裝置欄位級防覆蓋合併同步、善行封存快照與跨模組 API。
  *
  * 更新既有部署步驟（原 GAS ID 不變）：
  * 1. 開啟 Google 試算表 →「擴充功能」→「Apps Script」。
@@ -13,7 +12,7 @@
  * 3. 點右上角「部署」→「管理部署作業」→ 點目前部署右側鉛筆「編輯」→ 版本改選「建立新版本」→「部署」。
  */
 
-const GAS_VERSION = '1.3';
+const GAS_VERSION = '1.4';
 const SHEET_DEEDS = 'Config_Deeds';
 const SHEET_RECORDS = 'Daily_Records';
 const SHEET_JOURNALS = '心情筆記';
@@ -21,7 +20,7 @@ const SHEET_JOURNALS = '心情筆記';
 const DEED_HEADERS = [
   'id', 'name', 'category', 'mode', 'unit',
   'quick_steps_json', 'placeholder', 'active', 'sort_order', 'updated_at',
-  'archived', 'archived_at'
+  'archived', 'archived_at', 'start_date'
 ];
 
 // 保留欄位位置相容既有 Daily_Records（第 3 欄 legacy journal 留空，新筆記統一寫入「心情筆記」工作表）
@@ -474,6 +473,7 @@ function handleExternalCheckin_(payload) {
         active: true,
         archived: false,
         archivedAt: '',
+        startDate: dateKey,
         sortOrder: deeds.length + 1
       };
       deeds.push(deed);
@@ -677,6 +677,7 @@ function readDeeds_(sheet) {
       if (Array.isArray(parsed)) quickSteps = parsed;
     } catch (_) {}
     const archived = row[10] === true || String(row[10] || '').toUpperCase() === 'TRUE';
+    const rawStart = row[12] ? formatDateKey_(row[12]) : '';
     list.push({
       id,
       name: String(row[1] || ''),
@@ -688,7 +689,8 @@ function readDeeds_(sheet) {
       active: !archived && row[7] !== false && String(row[7]).toUpperCase() !== 'FALSE',
       sortOrder: Number(row[8]) || idx + 1,
       archived,
-      archivedAt: String(row[11] || '')
+      archivedAt: String(row[11] || ''),
+      startDate: /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : ''
     });
   });
   return list;
@@ -769,6 +771,7 @@ function replaceAllDeeds_(sheet, deeds) {
   const nowIso = new Date().toISOString();
   const rows = deeds.map((d, idx) => {
     const archived = Boolean(d.archived);
+    const startDate = d.startDate ? formatDateKey_(d.startDate) : '';
     return [
       String(d.id || ''),
       String(d.name || ''),
@@ -781,9 +784,11 @@ function replaceAllDeeds_(sheet, deeds) {
       Number(d.sortOrder) || idx + 1,
       nowIso,
       archived,
-      archived ? String(d.archivedAt || nowIso) : ''
+      archived ? String(d.archivedAt || nowIso) : '',
+      /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? startDate : ''
     ];
   });
+  sheet.getRange(2, 13, rows.length, 1).setNumberFormat('@');
   sheet.getRange(2, 1, rows.length, DEED_HEADERS.length).setValues(rows);
 }
 
